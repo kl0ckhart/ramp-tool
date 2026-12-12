@@ -63,7 +63,7 @@
 </style>
 </head>
 <body>
-  <header><div class="brand">Care Construction</div><div class="ver">v0.9.3</div></header>
+  <header><div class="brand">Care Construction</div><div class="ver">v0.9.4</div></header>
   <div class="sub"><b id="clientLabel"><span class="ph">[client name]</span></b></div>
 
   <main>
@@ -231,7 +231,7 @@
 
       <div class="sechead">Drawing</div>
       <label class="checkrow"><input type="checkbox" id="showCorners"> Show corner coordinates</label>
-      <label class="checkrow"><input type="checkbox" id="showProfile" checked> Show profile (side view)</label>
+      <label class="checkrow"><input type="checkbox" id="showProfile"> Show profile (side view)</label>
       <div class="sechead">Notes</div>
       <label class="field"><span class="lab">Notes on the drawing</span>
         <textarea id="notes" rows="4" placeholder="Free text &mdash; appears in a Notes box on the drawing.&#10;e.g. Verify deck height on site.&#10;Existing tree at NE corner."></textarea>
@@ -293,7 +293,7 @@
       </div>
     </section>
   </main>
-  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.3</footer>
+  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.4</footer>
 
 <script>
 "use strict";
@@ -2354,6 +2354,34 @@ function buildTextExport(){
 /* ---- Send PDF: build the drawing as a PDF inside the app (works offline and from the iPad home-screen icon), then open the Share sheet ---- */
 var _pdfReady=null;
 function _pdfFix(t){ return String(t).replace(/\u0338/g,"").replace(/\u2713/g,"ok").replace(/[\u2717\u2718]/g,"x").replace(/\u26a0\ufe0f?/g,"!").replace(/\u2192/g,"->").replace(/\u2265/g,">=").replace(/\u2264/g,"<=").replace(/\u2033/g,'"').replace(/\u2032/g,"'").replace(/\u2212/g,"-").replace(/\u00a0/g," ").replace(/[^\x00-\xff\u2018\u2019\u201c\u201d\u2013\u2014\u2022\u2026]/g,""); }
+/* Draw an HTML element's text into the PDF keeping its colors, bold and monospace runs; block children start new lines. Returns height used (pt). */
+function _pdfRich(doc,el,x,y,maxW,draw){
+  var K=0.75, lines=[[]], cur=lines[0];
+  var rgb=function(c){ var m=String(c).match(/\d+(\.\d+)?/g)||[0,0,0]; return [+m[0],+m[1],+m[2]]; };
+  (function walk(n){ n.childNodes.forEach(function(ch){
+    if(ch.nodeType===3){ var t=_pdfFix(ch.nodeValue.replace(/\s+/g," ")); if(!t) return; var cs=getComputedStyle(ch.parentElement);
+      cur.push({t:t,c:rgb(cs.color),b:(+cs.fontWeight>=600||cs.fontWeight==="bold"),m:/mono|menlo|consolas|courier/i.test(cs.fontFamily),s:parseFloat(cs.fontSize)*K}); return; }
+    if(ch.nodeType!==1) return; var tag=ch.tagName, cs2=getComputedStyle(ch); if(cs2.display==="none") return;
+    if(tag==="BR"){ cur=[]; lines.push(cur); return; }
+    var blk=/^(block|flex|list-item|table)/.test(cs2.display);
+    if(blk&&cur.length){ cur=[]; lines.push(cur); }
+    walk(ch);
+    if(blk){ cur=[]; lines.push(cur); } }); })(el);
+  lines=lines.filter(function(l){ return l.some(function(r){ return r.t.trim(); }); });
+  var yy=y, font=function(r){ doc.setFont(r.m?"courier":"helvetica",r.b?"bold":"normal"); doc.setFontSize(r.s); };
+  lines.forEach(function(l){ var lh=Math.max.apply(null,l.map(function(r){ return r.s; }))*1.42, xx=x, first=true;
+    l.forEach(function(r){ var words=(first?r.t.replace(/^\s+/,""):r.t).split(/(\s+)/); first=false; font(r);
+      words.forEach(function(wd){ if(!wd) return; var ww=doc.getTextWidth(wd);
+        if(xx+ww>x+maxW && xx>x && wd.trim()){ yy+=lh; xx=x; } if(xx===x&&!wd.trim()) return;
+        if(draw){ doc.setTextColor(r.c[0],r.c[1],r.c[2]); doc.text(wd,xx,yy+r.s*0.82); } xx+=ww; }); });
+    yy+=lh; });
+  doc.setTextColor(20,20,20); return yy-y;
+}
+function _pdfReachBox(doc,rb,x,y,w){
+  var pad=8, inner=w-pad*2-3, h=_pdfRich(doc,rb,0,0,inner,false)+pad*2;
+  doc.setFillColor(251,250,246); doc.setDrawColor(224,220,207); doc.setLineWidth(0.75); doc.roundedRect(x,y,w,h,4,4,"FD");
+  doc.setFillColor(46,125,50); doc.rect(x,y,3,h,"F");
+  _pdfRich(doc,rb,x+pad+3,y+pad,inner,true); return h; }
 async function buildPdf(){
   var J=window.jspdf; if(!J||!J.jsPDF) throw new Error("PDF maker not loaded");
   var doc=new J.jsPDF({orientation:"landscape",unit:"pt",format:"letter"}), W=792,H=612,M=28, avW=W-2*M;
@@ -2367,7 +2395,7 @@ async function buildPdf(){
   var sv=document.querySelector("#paper svg"); if(!sv) throw new Error("No drawing yet");
   var vb=sv.viewBox.baseVal, top=M+32, avH=H-top-M-22, sc=Math.min(avW/vb.width,avH/vb.height), w=vb.width*sc, h=vb.height*sc, pr=prep(sv);
   try{ await doc.svg(pr[0],{x:(W-w)/2,y:top,width:w,height:h}); } finally { pr[1].remove(); }
-  doc.setFont("helvetica","normal"); doc.setFontSize(9); doc.text(doc.splitTextToSize(_pdfFix(document.getElementById("caption").textContent.replace(/\s+/g," ").trim()),avW),M,H-M+2);
+  _pdfRich(doc,document.getElementById("caption"),M,H-M-8,avW,true);
   var sides=Array.prototype.slice.call(document.querySelectorAll("#profileWrap svg,#notchWrap svg,#surveyWrap svg")).filter(function(e){ return e.offsetParent!==null; });
   if(sides.length){ doc.addPage(); head(); var y=M+34;
     for(var i=0;i<sides.length;i++){ var e=sides[i], wrap=e.closest("#profileWrap,#notchWrap,#surveyWrap"), h2=wrap&&wrap.querySelector("h2"), v=e.viewBox.baseVal, hh=v.height*(avW/v.width), ww=avW;
@@ -2375,8 +2403,8 @@ async function buildPdf(){
       if(y+hh+18>H-M){ doc.addPage(); head(); y=M+34; }
       if(h2){ doc.setFont("helvetica","bold"); doc.setFontSize(9.5); doc.text(_pdfFix(h2.textContent.trim().toUpperCase()),M,y+9); y+=15; }
       var p2=prep(e); try{ await doc.svg(p2[0],{x:M,y:y,width:ww,height:hh}); } finally { p2[1].remove(); } y+=hh+12;
-      var rb=wrap&&wrap.querySelector("#reachBox"); if(rb&&rb.offsetParent!==null){ doc.setFont("helvetica","normal"); doc.setFontSize(9.5); var ln=doc.splitTextToSize(_pdfFix(rb.innerText.replace(/\n+/g,"\n").trim()),avW); if(y+ln.length*12>H-M){ doc.addPage(); head(); y=M+34; } doc.text(ln,M,y+10); y+=ln.length*12+12; } } }
-  var rb2=document.getElementById("reachBox"); if(rb2 && rb2.offsetParent!==null && !rb2.closest("#profileWrap,#notchWrap,#surveyWrap")){ doc.addPage(); head(); doc.setFontSize(9.5); doc.text(doc.splitTextToSize(_pdfFix(rb2.innerText.trim()),avW),M,M+44); }
+      var rb=wrap&&wrap.querySelector("#reachBox"); if(rb&&rb.offsetParent!==null){ var rh=_pdfRich(doc,rb,0,0,avW-19,false)+16; if(y+rh>H-M){ doc.addPage(); head(); y=M+34; } y+=_pdfReachBox(doc,rb,M,y,avW)+12; } } }
+  var rb2=document.getElementById("reachBox"); if(rb2 && rb2.offsetParent!==null && !rb2.closest("#profileWrap,#notchWrap,#surveyWrap")){ doc.addPage(); head(); _pdfReachBox(doc,rb2,M,M+40,avW); }
   var ln2=document.getElementById("custLast").value.trim(), vv=document.getElementById("custVer").value.trim();
   var name=((ln2||"ramp")+(vv?"_v"+vv:"")).replace(/[^\w-]+/g,"_")+"-drawing.pdf";
   return new File([doc.output("blob")],name,{type:"application/pdf"});
@@ -2406,7 +2434,7 @@ function copyText(btn){
   function fallback(){ var ta=document.createElement("textarea"); ta.value=txt; ta.setAttribute("readonly",""); ta.style.position="fixed"; ta.style.opacity="0"; document.body.appendChild(ta); ta.select(); try{ done(document.execCommand("copy")); }catch(e){ done(false); } ta.remove(); }
 }
 function saveDesign(){
-  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.3",savedAt:new Date().toISOString(),params:{}};
+  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.4",savedAt:new Date().toISOString(),params:{}};
   ids.forEach(id=>{data.params[id]=getVal(id);});
   const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
   const url=URL.createObjectURL(blob),a=document.createElement("a");
