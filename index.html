@@ -63,7 +63,7 @@
 </style>
 </head>
 <body>
-  <header><div class="brand">Care Construction</div><div class="ver">v0.9.4</div></header>
+  <header><div class="brand">Care Construction</div><div class="ver">v0.9.5</div></header>
   <div class="sub"><b id="clientLabel"><span class="ph">[client name]</span></b></div>
 
   <main>
@@ -293,7 +293,7 @@
       </div>
     </section>
   </main>
-  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.4</footer>
+  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.5</footer>
 
 <script>
 "use strict";
@@ -2383,28 +2383,40 @@ function _pdfReachBox(doc,rb,x,y,w){
   doc.setFillColor(46,125,50); doc.rect(x,y,3,h,"F");
   _pdfRich(doc,rb,x+pad+3,y+pad,inner,true); return h; }
 async function buildPdf(){
+  /* Same layout as the printout: portrait letter, header, plan, summary line, side views, then the reach box (new page when it doesn't fit). */
   var J=window.jspdf; if(!J||!J.jsPDF) throw new Error("PDF maker not loaded");
-  var doc=new J.jsPDF({orientation:"landscape",unit:"pt",format:"letter"}), W=792,H=612,M=28, avW=W-2*M;
-  var prep=function(svg){ var c=svg.cloneNode(true); c.querySelectorAll("text,tspan").forEach(function(t){ t.childNodes.forEach(function(n){ if(n.nodeType===3) n.nodeValue=_pdfFix(n.nodeValue); }); });
+  var doc=new J.jsPDF({orientation:"portrait",unit:"pt",format:"letter"}), W=612,H=792,M=54, avW=W-2*M, y=M;
+  var prep=function(svg){ var c=svg.cloneNode(true), NS="http://www.w3.org/2000/svg";
+    /* check marks: the PDF fonts have no \u2713, so draw each one as a small line at its place in the (courier) text */
+    c.querySelectorAll("text").forEach(function(t){ if(t.children.length||t.textContent.indexOf("\u2713")<0) return;
+      var raw=t.textContent, fs=parseFloat(t.getAttribute("font-size"))||parseFloat(getComputedStyle(svg.querySelector("text")||svg).fontSize)||1, cw=0.6*fs, len=raw.length*cw,
+        x=parseFloat(t.getAttribute("x"))||0, y=parseFloat(t.getAttribute("y"))||0, an=t.getAttribute("text-anchor")||"start", x0=an==="middle"?x-len/2:(an==="end"?x-len:x), col=t.getAttribute("fill")||"#000";
+      for(var i=0;i<raw.length;i++){ if(raw.charAt(i)!=="\u2713") continue; var cx=x0+i*cw, pth=document.createElementNS(NS,"path");
+        pth.setAttribute("d","M"+(cx+0.08*fs)+" "+(y-0.3*fs)+" L"+(cx+0.24*fs)+" "+(y-0.1*fs)+" L"+(cx+0.54*fs)+" "+(y-0.62*fs));
+        pth.setAttribute("fill","none"); pth.setAttribute("stroke",col); pth.setAttribute("stroke-width",String(0.1*fs)); pth.setAttribute("stroke-linecap","round"); pth.setAttribute("stroke-linejoin","round");
+        t.parentNode.insertBefore(pth,t.nextSibling); }
+      t.textContent=raw.replace(/\u2713/g," "); });
+    c.querySelectorAll("text,tspan").forEach(function(t){ t.childNodes.forEach(function(n){ if(n.nodeType===3) n.nodeValue=_pdfFix(n.nodeValue.replace(/0\u0338/g,"\u00d8")); }); });
     c.querySelectorAll("[font-family]").forEach(function(e){ e.setAttribute("font-family","courier"); }); c.setAttribute("font-family","courier");
     var hold=document.createElement("div"); hold.style.cssText="position:absolute;left:-99999px;top:0;width:10px;height:10px;overflow:hidden"; hold.appendChild(c); document.body.appendChild(hold); return [c,hold]; };
-  var head=function(){ doc.setTextColor(20,20,20); doc.setFont("helvetica","bold"); doc.setFontSize(15); doc.text("Care Construction",M,M+6);
-    doc.setFont("helvetica","normal"); doc.setFontSize(10.5); doc.text(_pdfFix(document.getElementById("clientLabel").textContent.replace(/\s+/g," ").trim()),M,M+21);
-    doc.setFontSize(8.5); doc.setTextColor(110,110,110); doc.text((document.querySelector("header .ver")||{textContent:""}).textContent.trim()+"  \u00b7  "+new Date().toLocaleDateString(),W-M,M+6,{align:"right"}); doc.setTextColor(20,20,20); };
-  head();
+  var room=function(h){ if(y+h>H-M){ doc.addPage(); y=M; } };
+  var put=async function(svg,maxH){ var box=svg.closest(".paper,#profileWrap,#notchWrap,#surveyWrap")||svg.parentNode, br=box.getBoundingClientRect(), sr=svg.getBoundingClientRect(), vb=svg.viewBox.baseVal;
+    var w=avW*Math.min(1,sr.width/Math.max(1,br.width)), h=w*vb.height/vb.width; if(maxH&&h>maxH){ h=maxH; w=h*vb.width/vb.height; }
+    var x=M+avW*Math.max(0,(sr.left-br.left)/Math.max(1,br.width)); if(x+w>M+avW) x=M+avW-w;
+    room(h); var pr=prep(svg); try{ await doc.svg(pr[0],{x:x,y:y,width:w,height:h}); } finally { pr[1].remove(); } y+=h; };
+  doc.setTextColor(17,24,39); doc.setFont("helvetica","bold"); doc.setFontSize(15); doc.text("Care Construction",M,y+12); y+=26;
+  doc.setFontSize(12); doc.text(_pdfFix(document.getElementById("clientLabel").textContent.replace(/\s+/g," ").trim()),M,y+10); y+=26;
   var sv=document.querySelector("#paper svg"); if(!sv) throw new Error("No drawing yet");
-  var vb=sv.viewBox.baseVal, top=M+32, avH=H-top-M-22, sc=Math.min(avW/vb.width,avH/vb.height), w=vb.width*sc, h=vb.height*sc, pr=prep(sv);
-  try{ await doc.svg(pr[0],{x:(W-w)/2,y:top,width:w,height:h}); } finally { pr[1].remove(); }
-  _pdfRich(doc,document.getElementById("caption"),M,H-M-8,avW,true);
-  var sides=Array.prototype.slice.call(document.querySelectorAll("#profileWrap svg,#notchWrap svg,#surveyWrap svg")).filter(function(e){ return e.offsetParent!==null; });
-  if(sides.length){ doc.addPage(); head(); var y=M+34;
-    for(var i=0;i<sides.length;i++){ var e=sides[i], wrap=e.closest("#profileWrap,#notchWrap,#surveyWrap"), h2=wrap&&wrap.querySelector("h2"), v=e.viewBox.baseVal, hh=v.height*(avW/v.width), ww=avW;
-      if(hh>H-2*M-40){ hh=H-2*M-40; ww=v.width*(hh/v.height); }
-      if(y+hh+18>H-M){ doc.addPage(); head(); y=M+34; }
-      if(h2){ doc.setFont("helvetica","bold"); doc.setFontSize(9.5); doc.text(_pdfFix(h2.textContent.trim().toUpperCase()),M,y+9); y+=15; }
-      var p2=prep(e); try{ await doc.svg(p2[0],{x:M,y:y,width:ww,height:hh}); } finally { p2[1].remove(); } y+=hh+12;
-      var rb=wrap&&wrap.querySelector("#reachBox"); if(rb&&rb.offsetParent!==null){ var rh=_pdfRich(doc,rb,0,0,avW-19,false)+16; if(y+rh>H-M){ doc.addPage(); head(); y=M+34; } y+=_pdfReachBox(doc,rb,M,y,avW)+12; } } }
-  var rb2=document.getElementById("reachBox"); if(rb2 && rb2.offsetParent!==null && !rb2.closest("#profileWrap,#notchWrap,#surveyWrap")){ doc.addPage(); head(); _pdfReachBox(doc,rb2,M,M+40,avW); }
+  await put(sv,425); y+=8;
+  y+=_pdfRich(doc,document.getElementById("caption"),M,y,avW,true)+14;
+  var wraps=Array.prototype.slice.call(document.querySelectorAll("#profileWrap,#notchWrap,#surveyWrap")).filter(function(wr){ var s2=wr.querySelector("svg"); return s2&&s2.offsetParent!==null; });
+  for(var i=0;i<wraps.length;i++){ var wr=wraps[i], h2=wr.querySelector("h2"), s3=wr.querySelector("svg"), sr=s3.getBoundingClientRect(), bw=wr.getBoundingClientRect().width||1, vb3=s3.viewBox.baseVal, est=avW*Math.min(1,sr.width/bw)*vb3.height/vb3.width;
+    room(24+Math.min(est,H-2*M-30));
+    if(h2){ doc.setFont("helvetica","bold"); doc.setFontSize(9); doc.setTextColor(107,114,128); doc.setCharSpace(0.9); doc.text(_pdfFix(h2.textContent.trim().toUpperCase()),M,y+10); doc.setCharSpace(0); doc.setTextColor(17,24,39); y+=20; }
+    await put(s3,H-2*M-30); y+=10;
+    var rb=wr.querySelector("#reachBox"); if(rb&&rb.offsetParent!==null){ var rh=_pdfRich(doc,rb,0,0,avW-19,false)+16; room(rh); y+=_pdfReachBox(doc,rb,M,y,avW)+12; }
+    y+=8; }
+  var rb2=document.getElementById("reachBox"); if(rb2 && rb2.offsetParent!==null && !rb2.closest("#profileWrap,#notchWrap,#surveyWrap")){ var rh2=_pdfRich(doc,rb2,0,0,avW-19,false)+16; room(rh2); _pdfReachBox(doc,rb2,M,y,avW); }
   var ln2=document.getElementById("custLast").value.trim(), vv=document.getElementById("custVer").value.trim();
   var name=((ln2||"ramp")+(vv?"_v"+vv:"")).replace(/[^\w-]+/g,"_")+"-drawing.pdf";
   return new File([doc.output("blob")],name,{type:"application/pdf"});
@@ -2434,7 +2446,7 @@ function copyText(btn){
   function fallback(){ var ta=document.createElement("textarea"); ta.value=txt; ta.setAttribute("readonly",""); ta.style.position="fixed"; ta.style.opacity="0"; document.body.appendChild(ta); ta.select(); try{ done(document.execCommand("copy")); }catch(e){ done(false); } ta.remove(); }
 }
 function saveDesign(){
-  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.4",savedAt:new Date().toISOString(),params:{}};
+  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.5",savedAt:new Date().toISOString(),params:{}};
   ids.forEach(id=>{data.params[id]=getVal(id);});
   const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
   const url=URL.createObjectURL(blob),a=document.createElement("a");
