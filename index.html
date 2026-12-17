@@ -63,7 +63,7 @@
 </style>
 </head>
 <body>
-  <header><div class="brand">Care Construction</div><div class="ver">v0.9.10</div></header>
+  <header><div class="brand">Care Construction</div><div class="ver">v0.9.11</div></header>
   <div class="sub"><b id="clientLabel"><span class="ph">[client name]</span></b></div>
 
   <main>
@@ -294,7 +294,7 @@
       </div>
     </section>
   </main>
-  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.10</footer>
+  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.11</footer>
 
 <script>
 "use strict";
@@ -511,6 +511,33 @@ function buildSurveyMap(p){
   s+='</svg>';
   return s;
 }
+/* Departure angle on a PLAN geometry (after sideTransform): same pivot and turn buildSVG draws.
+   Returns {rot (deg), px, py (inches), wedge:[[x,y]x3] (inches)} or null. */
+function _depInfo(p,g){
+  var a=(+p.depAngle||0); if(!(a>0.01)) return null;
+  var TL=null,R1=null, i;
+  for(i=0;i<g.pieces.length;i++){ if(g.pieces[i].rampFrom){ TL=g.pieces[i]; break; } }
+  if(!TL){ for(i=0;i<g.pieces.length;i++){ if(g.pieces[i].top && !g.pieces[i].ref){ TL=g.pieces[i]; break; } } }
+  for(i=0;i<g.pieces.length;i++){ var q=g.pieces[i]; if(!q.top && !q.ref && !q.ext){ R1=q; break; } }
+  if(!TL||!R1) return null;
+  var tcx=(TL.x0+TL.x1)/2,tcy=(TL.y0+TL.y1)/2,rcx=(R1.x0+R1.x1)/2,rcy=(R1.y0+R1.y1)/2, ddx=rcx-tcx,ddy=rcy-tcy, ox,oy,Cx,Cy,half;
+  if(Math.abs(ddx)>=Math.abs(ddy)){ ox=(ddx>=0?1:-1); oy=0; Cx=(ddx>=0?TL.x1:TL.x0); Cy=rcy; half=(R1.y1-R1.y0)/2; }
+  else { ox=0; oy=(ddy>=0?1:-1); Cx=rcx; Cy=(ddy>=0?TL.y1:TL.y0); half=(R1.x1-R1.x0)/2; }
+  var edx=-oy,edy=ox, turn=(p.depSide==="left")?-1:1, rot=turn*a;
+  var px=Cx+turn*edx*half, py=Cy+turn*edy*half, fx=Cx-turn*edx*half, fy=Cy-turn*edy*half;
+  var d={rot:rot,px:px,py:py}; var r=_depRot(d,fx,fy,1); d.wedge=[[px,py],[fx,fy],r];
+  return d;
+}
+function _depDn(pc){ return !(pc.top||pc.ref||pc.ext); }
+/* rotate (sgn 1) or un-rotate (sgn -1) a point in inches about the pivot */
+function _depRot(d,x,y,sgn){ var t=sgn*d.rot*Math.PI/180, dx=x-d.px, dy=y-d.py; return [d.px+dx*Math.cos(t)-dy*Math.sin(t), d.py+dx*Math.sin(t)+dy*Math.cos(t)]; }
+/* a plan point (feet) moved into a piece's own (unturned) frame, so the axis-aligned "inside" tests still work */
+function _pcPt(g,pc,F,x,y){ if(g._dep && _depDn(pc)){ var r=_depRot(g._dep,x*F,y*F,-1); return [r[0]/F,r[1]/F]; } return [x,y]; }
+/* plan footprint with the turn applied (inches): {w,h} */
+function _depFoot(g){ var d=g._dep, x0=1e9,y0=1e9,x1=-1e9,y1=-1e9, add=function(x,y){ x0=Math.min(x0,x); y0=Math.min(y0,y); x1=Math.max(x1,x); y1=Math.max(y1,y); };
+  g.pieces.forEach(function(q){ if(q.ref) return; [[q.x0,q.y0],[q.x1,q.y0],[q.x1,q.y1],[q.x0,q.y1]].forEach(function(c){ if(d&&_depDn(q)){ var r=_depRot(d,c[0],c[1],1); add(r[0],r[1]); } else add(c[0],c[1]); }); });
+  if(d) d.wedge.forEach(function(c){ add(c[0],c[1]); });
+  return {w:x1-x0,h:y1-y0}; }
 function groundZAt(P,x){
   if(x<=P[0].d) return P[0].z;
   for(let i=1;i<P.length;i++){ if(x<=P[i].d){ const a=P[i-1],b=P[i],t=(x-a.d)/((b.d-a.d)||1); return a.z+(b.z-a.z)*t; } }
@@ -536,6 +563,9 @@ function rampPath(g){
     pts.push(e0); for(const s2 of sh) pts.push(s2); pts.push(eL); }
   const segs=[]; let d=0;
   for(let i=0;i<pcs.length;i++){ const L=Math.max(Math.abs(pts[i+1].x-pts[i].x),Math.abs(pts[i+1].y-pts[i].y))/12; segs.push({pc:pcs[i],a:pts[i],b:pts[i+1],d0:d,d1:d+L,len:L,ramp:!!pcs[i].ramp}); d+=L; }
+  if(g._dep){ const D=g._dep, R=function(q){ const r=_depRot(D,q.x,q.y,1); return {x:r[0],y:r[1]}; };
+    segs.forEach(function(sg){ if(_depDn(sg.pc)){ sg.a=R(sg.a); sg.b=R(sg.b); } });
+    const p2=pts.slice(); p2[p2.length-1]=segs[segs.length-1].b; return {pts:p2, segs:segs, total:d}; }
   return {pts:pts, segs:segs, total:d};
 }
 function pathPos(path, dF){
@@ -603,9 +633,11 @@ function getSurvey(p,g,alreadyPlan){
   var parsed=parseSurveyRaw(p.survey);
   if(parsed.bm==null || !parsed.shots.length) return {ok:false,points:[],shots:[],bm:null};
   var gp=alreadyPlan?g:sideTransform(cloneG(g),p.startSide);
+  if(!alreadyPlan) gp._dep=_depInfo(p,gp);
   var path=rampPath(gp); if(!path) return {ok:false,points:[],shots:[],bm:null};
   var pos=p.shotPos||{};
-  var x0f=1e9,y0f=1e9,x1f=-1e9,y1f=-1e9; for(var i=0;i<gp.pieces.length;i++){var pc=gp.pieces[i]; if(pc.x0<x0f)x0f=pc.x0; if(pc.y0<y0f)y0f=pc.y0; if(pc.x1>x1f)x1f=pc.x1; if(pc.y1>y1f)y1f=pc.y1;}
+  var x0f=1e9,y0f=1e9,x1f=-1e9,y1f=-1e9; for(var i=0;i<gp.pieces.length;i++){var pc=gp.pieces[i]; if(pc.x0<x0f)x0f=pc.x0; if(pc.y0<y0f)y0f=pc.y0; if(pc.x1>x1f)x1f=pc.x1; if(pc.y1>y1f)y1f=pc.y1;
+    if(gp._dep && _depDn(pc)){ [[pc.x0,pc.y0],[pc.x1,pc.y0],[pc.x1,pc.y1],[pc.x0,pc.y1]].forEach(function(c){ var r=_depRot(gp._dep,c[0],c[1],1); x0f=Math.min(x0f,r[0]); y0f=Math.min(y0f,r[1]); x1f=Math.max(x1f,r[0]); y1f=Math.max(y1f,r[1]); }); } }
   var xlo=x0f/12-2,xhi=x1f/12+2,ylo=y0f/12-2,yhi=y1f/12+2;
   { var GB=_planWin(p,gp); if(GB){ xlo=Math.min(xlo,GB.x0+0.5); xhi=Math.max(xhi,GB.x1-0.5); ylo=Math.min(ylo,GB.y0+0.5); yhi=Math.max(yhi,GB.y1-0.5); } }
   var n=parsed.shots.length, shots=[];
@@ -627,11 +659,11 @@ function getSurvey(p,g,alreadyPlan){
   return {ok:dd.length>=2, bm:parsed.bm, points:dd, shots:shots, path:path};
 }
 function parseShotPos(v){ try{ var m=JSON.parse(v||'{}'); return (m&&typeof m==='object')?m:{}; }catch(_){ return {}; } }
-function _ptClearP(g,F,x,y){ for(var i=0;i<g.pieces.length;i++){ var pc=g.pieces[i]; if(x>pc.x0/F && x<pc.x1/F && y>pc.y0/F && y<pc.y1/F) return false; } return true; }
-function _ptClearM(g,F,x,y,m){ for(var i=0;i<g.pieces.length;i++){ var pc=g.pieces[i]; if(x>pc.x0/F-m && x<pc.x1/F+m && y>pc.y0/F+ -m && y<pc.y1/F+m) return false; } return true; }
+function _ptClearP(g,F,x0,y0){ for(var i=0;i<g.pieces.length;i++){ var pc=g.pieces[i], q=_pcPt(g,pc,F,x0,y0), x=q[0], y=q[1]; if(x>pc.x0/F && x<pc.x1/F && y>pc.y0/F && y<pc.y1/F) return false; } return true; }
+function _ptClearM(g,F,x0,y0,m){ for(var i=0;i<g.pieces.length;i++){ var pc=g.pieces[i], q=_pcPt(g,pc,F,x0,y0), x=q[0], y=q[1]; if(x>pc.x0/F-m && x<pc.x1/F+m && y>pc.y0/F+ -m && y<pc.y1/F+m) return false; } return true; }
 function _segClear(g,F,ax,ay,bx,by){ var L=Math.hypot(bx-ax,by-ay), n=Math.max(10,Math.ceil(L/0.18)); for(var i=0;i<=n;i++){ var t=i/n,x=ax+(bx-ax)*t,y=ay+(by-ay)*t; if(!_ptClearP(g,F,x,y)) return false; } return true; }
-function _ownPieces(g,F,x,y){ var o=[]; for(var i=0;i<g.pieces.length;i++){ var pc=g.pieces[i]; if(x>pc.x0/F&&x<pc.x1/F&&y>pc.y0/F&&y<pc.y1/F) o.push(i); } return o; }
-function _segClearExc(g,F,ax,ay,bx,by,own){ var L=Math.hypot(bx-ax,by-ay), n=Math.max(10,Math.ceil(L/0.18)); for(var i=0;i<=n;i++){ var t=i/n,x=ax+(bx-ax)*t,y=ay+(by-ay)*t; for(var p=0;p<g.pieces.length;p++){ if(own.indexOf(p)>=0)continue; var pc=g.pieces[p]; if(x>pc.x0/F&&x<pc.x1/F&&y>pc.y0/F&&y<pc.y1/F) return false; } } return true; }
+function _ownPieces(g,F,x0,y0){ var o=[]; for(var i=0;i<g.pieces.length;i++){ var pc=g.pieces[i], q=_pcPt(g,pc,F,x0,y0), x=q[0], y=q[1]; if(x>pc.x0/F&&x<pc.x1/F&&y>pc.y0/F&&y<pc.y1/F) o.push(i); } return o; }
+function _segClearExc(g,F,ax,ay,bx,by,own){ var L=Math.hypot(bx-ax,by-ay), n=Math.max(10,Math.ceil(L/0.18)); for(var i=0;i<=n;i++){ var t=i/n,x0=ax+(bx-ax)*t,y0=ay+(by-ay)*t; for(var p=0;p<g.pieces.length;p++){ if(own.indexOf(p)>=0)continue; var pc=g.pieces[p], q=_pcPt(g,pc,F,x0,y0), x=q[0], y=q[1]; if(x>pc.x0/F&&x<pc.x1/F&&y>pc.y0/F&&y<pc.y1/F) return false; } } return true; }
 function _nearestClear(gp,x,y){ if(_ptClearP(gp,12,x,y)) return [x,y];
   for(var r=0.3;r<=7;r+=0.3){ for(var a=0;a<360;a+=15){ var t=a*Math.PI/180, px=x+r*Math.cos(t), py=y+r*Math.sin(t); if(_ptClearP(gp,12,px,py)) return [px,py]; } } return [x,y]; }
 function _seedBeside(gp,path,dseed){
@@ -641,7 +673,7 @@ function _seedBeside(gp,path,dseed){
   var P=scan(pxu,pyu), M=scan(-pxu,-pyu); if(P.run<=0 && M.run<=0) return [onx,ony]; var useP=(P.run>=M.run);
   var sx=useP?pxu:-pxu, sy=useP?pyu:-pyu, at=(useP?P.at:M.at);
   return [onx+sx*(at+0.4), ony+sy*(at+0.4)]; }
-function _shotLabelClear(g,F,lx,ly,extra){ var hw=1.15,hh=0.7,mg=0.1; for(var i=0;i<g.pieces.length;i++){ var pc=g.pieces[i]; var a=pc.x0/F-mg,b=pc.x1/F+mg,c=pc.y0/F-mg,d=pc.y1/F+mg; if(lx+hw>a && lx-hw<b && ly+hh>c && ly-hh<d) return false; } if(extra){ for(var j=0;j<extra.length;j++){ var r=extra[j]; if(!r)continue; if(lx+hw>r[0]-mg && lx-hw<r[2]+mg && ly+hh>r[1]-mg && ly-hh<r[3]+mg) return false; } } return true; }
+function _shotLabelClear(g,F,lx0,ly0,extra){ var hw=1.15,hh=0.7,mg=0.1, lx=lx0, ly=ly0; for(var i=0;i<g.pieces.length;i++){ var pc=g.pieces[i], _q=_pcPt(g,pc,F,lx0,ly0); lx=_q[0]; ly=_q[1]; var a=pc.x0/F-mg,b=pc.x1/F+mg,c=pc.y0/F-mg,d=pc.y1/F+mg; if(lx+hw>a && lx-hw<b && ly+hh>c && ly-hh<d) return false; } lx=lx0; ly=ly0; if(extra){ for(var j=0;j<extra.length;j++){ var r=extra[j]; if(!r)continue; if(lx+hw>r[0]-mg && lx-hw<r[2]+mg && ly+hh>r[1]-mg && ly-hh<r[3]+mg) return false; } } return true; }
 function setShotPos(label,x,y){ var el=document.getElementById('shotPos'); if(!el)return; var m={}; try{m=JSON.parse(el.value||'{}')||{};}catch(_){m={};} m[label]=[Math.round(x*1000)/1000,Math.round(y*1000)/1000]; el.value=JSON.stringify(m); }
 function parseLabelPos(v){ try{ var m=JSON.parse(v||'{}'); return (m&&typeof m==='object')?m:{}; }catch(_){ return {}; } }
 function setNotePos(key,x,y){ var el=document.getElementById("planNotePos"); if(!el)return; var m={}; try{m=JSON.parse(el.value||"{}")||{};}catch(_){m={};} m[key]=[Math.round(x*1000)/1000,Math.round(y*1000)/1000]; el.value=JSON.stringify(m); }
@@ -1839,6 +1871,8 @@ function render(){
   window._expDrop=(g.terrain&&g.terrainDrop>0)?g.terrainDrop:null;
   if(p.attachExisting && g.pieces[0]) g.pieces[0].name="Existing structure";
   const gPlan=sideTransform(cloneG(g), p.startSide);
+  gPlan._dep=_depInfo(p,gPlan);
+  if(gPlan._dep){ const ft=_depFoot(gPlan), sw=(p.startSide==="top"||p.startSide==="bottom"); g.footW=gPlan.footW=sw?ft.h:ft.w; g.footH=gPlan.footH=sw?ft.w:ft.h; }
   { const pth=rampPath(gPlan), tl=gPlan.pieces.find(pc=>pc.top);
     if(p.bmX==null && pth){ const c=pathPos(pth,0); p.bmX=c.x/12; p.bmY=c.y/12; }
     if(p.notchX==null && tl){ p.notchX=((tl.x0+tl.x1)/2)/12; p.notchY=tl.y0/12+(p.notchDepth||6)/24; }
@@ -2326,7 +2360,7 @@ function obBuild(){
 function svAfterRender(g,p){
   if(_svBusy) return; var wm=_svWhereMap(), labs=Object.keys(wm).filter(function(k){ return wm[k].w==="dist" && isFinite(_ftVal(wm[k].d)||(String(wm[k].d).trim()==="0"?0:NaN)); });
   if(!labs.length) return;
-  var gp=sideTransform(cloneG(g),p.startSide), path=rampPath(gp); if(!path) return;
+  var gp=sideTransform(cloneG(g),p.startSide); gp._dep=_depInfo(p,gp); var path=rampPath(gp); if(!path) return;
   var el=document.getElementById("shotPos"), m={}; try{ m=JSON.parse(el.value||"{}")||{}; }catch(_){ m={}; }
   var changed=false;
   labs.forEach(function(L){ var dv=String(wm[L].d).trim()==="0"?0:_ftVal(wm[L].d); var d=Math.max(0,Math.min(path.total,dv)); var xy=_seedBeside(gp,path,d); if(!xy) return;
@@ -2518,7 +2552,7 @@ function copyText(btn){
   function fallback(){ var ta=document.createElement("textarea"); ta.value=txt; ta.setAttribute("readonly",""); ta.style.position="fixed"; ta.style.opacity="0"; document.body.appendChild(ta); ta.select(); try{ done(document.execCommand("copy")); }catch(e){ done(false); } ta.remove(); }
 }
 function saveDesign(){
-  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.10",savedAt:new Date().toISOString(),params:{}};
+  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.11",savedAt:new Date().toISOString(),params:{}};
   ids.forEach(id=>{data.params[id]=getVal(id);});
   const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
   const url=URL.createObjectURL(blob),a=document.createElement("a");
