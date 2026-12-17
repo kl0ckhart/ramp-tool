@@ -63,7 +63,7 @@
 </style>
 </head>
 <body>
-  <header><div class="brand">Care Construction</div><div class="ver">v0.9.6</div></header>
+  <header><div class="brand">Care Construction</div><div class="ver">v0.9.7</div></header>
   <div class="sub"><b id="clientLabel"><span class="ph">[client name]</span></b></div>
 
   <main>
@@ -75,7 +75,7 @@
         <button class="sec" onclick="exportText()" title="Save every question and answer as a plain text file">Export inputs (text)</button>
         <button class="sec" onclick="copyText(this)" title="Copy every question and answer to the clipboard">Copy as text</button>
         <button class="sec" onclick="resetDesign()">Reset</button>
-        <button class="sec" onclick="expOpen()" style="display:none" title="Explain to a customer why the ramp is this long">Explain length</button>
+        <button class="sec" onclick="expOpen()" title="Explain to a customer why the ramp is this long">Explain length</button>
         <input id="loadFile" type="file" accept=".json,application/json" style="display:none" onchange="loadDesign(this)">
       </div>
       <label class="field"><span class="lab">First name</span><input id="custFirst" type="text" placeholder="e.g. John" autocomplete="off"></label>
@@ -294,7 +294,7 @@
       </div>
     </section>
   </main>
-  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.6</footer>
+  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.7</footer>
 
 <script>
 "use strict";
@@ -1817,7 +1817,7 @@ function terrainAdjust(p, g){
   if(g.slopeRatio) g.slopeRatio=g.slopeRatio*deck/eff;
   if(g.rise!=null) g.rise=g.rise*eff/deck;
   g.effectiveDrop=eff; g.groundRise=groundRise; g.terrain=true;
-  const r=reachToGrade(p,g); if(r && !r.noReach) g.terrainReach=r.rampRunFt;
+  const r=reachToGrade(p,g); if(r && !r.noReach){ g.terrainReach=r.rampRunFt; g.terrainDrop=r.drop; }
 }
 function render(){
   const p=readParams();
@@ -1836,6 +1836,7 @@ function render(){
   let g=p.layout==="compound"?compoundGeometry(p):(p.layout==="switchback"?switchbackGeometry(p):straightGeometry(p));
   applyTopExtensions(p, g);
   terrainAdjust(p, g);
+  window._expDrop=(g.terrain&&g.terrainDrop>0)?g.terrainDrop:null;
   if(p.attachExisting && g.pieces[0]) g.pieces[0].name="Existing structure";
   const gPlan=sideTransform(cloneG(g), p.startSide);
   { const pth=rampPath(gPlan), tl=gPlan.pieces.find(pc=>pc.top);
@@ -2481,7 +2482,7 @@ function copyText(btn){
   function fallback(){ var ta=document.createElement("textarea"); ta.value=txt; ta.setAttribute("readonly",""); ta.style.position="fixed"; ta.style.opacity="0"; document.body.appendChild(ta); ta.select(); try{ done(document.execCommand("copy")); }catch(e){ done(false); } ta.remove(); }
 }
 function saveDesign(){
-  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.6",savedAt:new Date().toISOString(),params:{}};
+  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.7",savedAt:new Date().toISOString(),params:{}};
   ids.forEach(id=>{data.params[id]=getVal(id);});
   const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
   const url=URL.createObjectURL(blob),a=document.createElement("a");
@@ -2529,7 +2530,7 @@ updateVisibility();
 #expCard .expsub{ color:#6b7280; margin:2px 0 16px; font-size:14px; }
 #expCard .expctl{ display:flex; align-items:center; gap:12px; flex-wrap:wrap; font-size:14px; }
 #expCard .expctl input[type=range]{ flex:1; min-width:150px; accent-color:#2f6fb0; height:32px; }
-#expCard .expctl input[type=number]{ width:64px; padding:6px; border:1px solid #d8d4ca; border-radius:8px; text-align:center; font-size:16px; }
+#expCard .expctl input[type=text]{ width:84px; padding:6px; border:1px solid #d8d4ca; border-radius:8px; text-align:center; font-size:16px; }
 #expCard .expres{ text-align:center; padding:8px 0 2px; }
 #expCard .expbig{ font-size:34px; font-weight:800; line-height:1.12; }
 #expCard .expbig .u{ font-size:17px; font-weight:600; color:#6b7280; }
@@ -2550,8 +2551,9 @@ updateVisibility();
     <h3>Why does the ramp need to be this long?</h3>
     <p class="expsub">The 1-to-12 rule. Slide to the top deck height.</p>
     <div class="expctl"><span>Top deck height:</span>
-      <input id="exp_rng" type="range" min="1" max="36" step="1" value="21">
-      <input id="exp_num" type="number" min="1" max="60" step="1" value="21"><span>in</span></div>
+      <input id="exp_rng" type="range" min="1" max="60" step="1" value="21">
+      <input id="exp_num" type="text" autocomplete="off" value="21"><span>in</span></div>
+    <div id="exp_svy" style="display:none;font-size:12.5px;color:#6b7280;margin-top:4px"></div>
     <div class="expres">
       <div class="expbig"><span id="exp_hIn">21</span><span class="u">&nbsp;inches up</span></div>
       <div class="exparrow">&#8595;</div>
@@ -2567,7 +2569,8 @@ updateVisibility();
 </div>
 <script>
 (function(){
-  function ftIn(inches){ var ft=Math.floor(inches/12), i=Math.round(inches-ft*12); return ft+"'"+(i?"-"+i+'"':""); }
+  function F(v){ return inFrac(v); }                 /* 36 1/2 */
+  function L(inches){ return ftCompact(inches); }    /* 8'  or  4'-6" */
   function draw(H){
     var runIn=12*H, W=680, padL=44, padR=54, padB=40, padT=26, plotW=W-padL-padR;
     var sc=plotW/runIn, riseP=H*sc, runP=runIn*sc, groundY=padT+riseP+8, topY=groundY-riseP, x0=padL, x1=padL+runP;
@@ -2579,35 +2582,50 @@ updateVisibility();
     s+='<line x1="'+(x0-40)+'" y1="'+topY+'" x2="'+(x0-40)+'" y2="'+groundY+'" stroke="#c0392b" stroke-width="1.5"/>';
     s+='<line x1="'+(x0-44)+'" y1="'+topY+'" x2="'+(x0-36)+'" y2="'+topY+'" stroke="#c0392b" stroke-width="1.5"/>';
     s+='<line x1="'+(x0-44)+'" y1="'+groundY+'" x2="'+(x0-36)+'" y2="'+groundY+'" stroke="#c0392b" stroke-width="1.5"/>';
-    s+='<text x="'+(x0-38)+'" y="'+((topY+groundY)/2)+'" font-size="12" fill="#c0392b" font-weight="700" transform="rotate(-90 '+(x0-38)+' '+((topY+groundY)/2)+')" text-anchor="middle">'+H+'&#8221; rise</text>';
+    s+='<text x="'+(x0-38)+'" y="'+((topY+groundY)/2)+'" font-size="12" fill="#c0392b" font-weight="700" transform="rotate(-90 '+(x0-38)+' '+((topY+groundY)/2)+')" text-anchor="middle">'+F(H)+'&#8221; rise</text>';
     var rd=groundY+22;
     s+='<line x1="'+x0+'" y1="'+rd+'" x2="'+x1+'" y2="'+rd+'" stroke="#2f6fb0" stroke-width="1.5"/>';
     s+='<line x1="'+x0+'" y1="'+(rd-4)+'" x2="'+x0+'" y2="'+(rd+4)+'" stroke="#2f6fb0" stroke-width="1.5"/>';
     s+='<line x1="'+x1+'" y1="'+(rd-4)+'" x2="'+x1+'" y2="'+(rd+4)+'" stroke="#2f6fb0" stroke-width="1.5"/>';
-    s+='<text x="'+((x0+x1)/2)+'" y="'+(rd+15)+'" font-size="13" fill="#2f6fb0" font-weight="700" text-anchor="middle">'+(runIn/12)+' ft of ramp ('+ftIn(runIn)+')</text>';
+    s+='<text x="'+((x0+x1)/2)+'" y="'+(rd+15)+'" font-size="13" fill="#2f6fb0" font-weight="700" text-anchor="middle">'+F(H)+' ft of ramp ('+ftFrac(runIn)+')</text>';
     s+='<text x="'+((x0+x1)/2)+'" y="'+(topY+(groundY-topY)/2-6)+'" font-size="12" fill="#7a5a2e" text-anchor="middle">1:12 slope</text>';
     s+='</svg>';
     document.getElementById("exp_viz").innerHTML=s;
   }
+  /* sections are the 8' ramps the shop builds: each drops 8" at 1:12; the last one is whatever is left */
   function bd(H){
     var rows="", left=H, secs=[];
-    while(left>0.001){ var d=Math.min(6,left); secs.push([d/6*6,d]); left-=d; }
-    var totR=0;
-    for(var i=0;i<secs.length;i++){ totR+=secs[i][0];
-      rows+='<tr><td>Section '+(i+1)+' &mdash; '+(secs[i][0]%1?secs[i][0].toFixed(1):secs[i][0])+' ft ramp</td><td>drops '+(secs[i][1]%1?secs[i][1].toFixed(1):secs[i][1])+'&#8221;</td></tr>'; }
-    rows+='<tr class="tot"><td>Total ramp: '+(totR%1?totR.toFixed(1):totR)+' ft</td><td>total drop: '+H+'&#8221;</td></tr>';
+    while(left>1/32){ var d=Math.min(8,left); secs.push(d); left-=d; }
+    for(var i=0;i<secs.length;i++){
+      rows+='<tr><td>Section '+(i+1)+' &mdash; '+L(secs[i]*12)+' ramp</td><td>drops '+F(secs[i])+'&#8221;</td></tr>'; }
+    rows+='<tr class="tot"><td>Total ramp: '+L(H*12)+'</td><td>total drop: '+F(H)+'&#8221;</td></tr>';
     document.getElementById("exp_bd").innerHTML=rows;
   }
   function upd(H){
-    H=Math.max(1,Math.min(60,Math.round(H)));
-    ["exp_hIn","exp_hIn2","exp_hIn3","exp_rFt","exp_rFt2","exp_rFt3"].forEach(function(id){var el=document.getElementById(id); if(el) el.textContent=H;});
+    H=Math.max(1,Math.min(240,H));
+    rng.max=Math.max(60,Math.ceil(H)); rng.value=Math.round(H);
+    ["exp_hIn","exp_hIn2","exp_hIn3","exp_rFt","exp_rFt2","exp_rFt3"].forEach(function(id){var el=document.getElementById(id); if(el) el.textContent=F(H);});
     draw(H); bd(H);
   }
-  var rng=document.getElementById("exp_rng"), num=document.getElementById("exp_num");
-  rng.addEventListener("input",function(){ num.value=rng.value; upd(+rng.value); });
-  num.addEventListener("input",function(){ var v=+num.value||1; if(v>=1&&v<=36) rng.value=v; upd(v); });
-  window.expOpen=function(){ document.getElementById("expOverlay").style.display="flex"; upd(+rng.value); };
+  var rng=document.getElementById("exp_rng"), num=document.getElementById("exp_num"), svy=document.getElementById("exp_svy");
+  rng.addEventListener("input",function(){ num.value=rng.value; svy.style.display="none"; upd(+rng.value); });
+  num.addEventListener("input",function(){ var v=dimIn(num.value,false); if(isFinite(v)&&v>0){ svy.style.display="none"; upd(v); } });
+  num.addEventListener("blur",function(){ var v=dimIn(num.value,false); if(!(isFinite(v)&&v>0)) num.value=F(+rng.value); });
+  window.expOpen=function(){
+    var H=null, deckTxt=(document.getElementById("deckHeight").value||"").trim(), deck=dimIn(deckTxt,false);
+    if(deckTxt && isFinite(deck) && deck>0){
+      H=deck;
+      if(window._expDrop>0 && Math.abs(window._expDrop-deck)>=1/16){ H=window._expDrop;
+        var f=H-deck; svy.textContent="Deck "+F(deck)+"\u2033 "+(f>0?"+ "+F(f)+"\u2033 ground fall":"\u2212 "+F(-f)+"\u2033 ground rise")+" from your survey = "+F(H)+"\u2033 to get down.";
+        svy.style.display="block"; }
+      else svy.style.display="none";
+      num.value=F(Math.round(H*16)/16);
+    }
+    document.getElementById("expOverlay").style.display="flex";
+    upd(H!=null?H:(dimIn(num.value,false)||+rng.value));
+  };
   window.expClose=function(){ document.getElementById("expOverlay").style.display="none"; };
+  document.addEventListener("keydown",function(e){ if((e.key==="Escape"||e.key==="Esc") && document.getElementById("expOverlay").style.display==="flex") expClose(); });
   upd(21);
 })();
 </script>
