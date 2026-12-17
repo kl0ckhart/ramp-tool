@@ -63,7 +63,7 @@
 </style>
 </head>
 <body>
-  <header><div class="brand">Care Construction</div><div class="ver">v0.9.5</div></header>
+  <header><div class="brand">Care Construction</div><div class="ver">v0.9.6</div></header>
   <div class="sub"><b id="clientLabel"><span class="ph">[client name]</span></b></div>
 
   <main>
@@ -175,8 +175,9 @@
         <select id="startSide"><option value="right">Right of the top landing</option><option value="left">Left of the top landing</option><option value="bottom">Below the top landing</option><option value="top">Above the top landing</option></select>
         <span class="hint">flips the whole run to the other side — everything stays connected</span></label>
       <label class="field"><span class="lab">Leave the top landing at an angle?</span><select id="depAngleOn"><option value="no" selected>No</option><option value="yes">Yes</option></select></label>
-      <label class="field only-depangle"><span class="lab">Departure angle off the deck <span class="u">(deg)</span></span><input id="depAngle" type="number" step="1" min="0" max="60" value="0"><span class="hint">0 = straight off the deck. Any angle adds a flat triangular transition piece on the deck; the whole run then follows that angle.</span></label>
+      <label class="field only-depangle"><span class="lab">Departure angle off the deck <span class="u">(deg)</span></span><input id="depAngle" type="number" step="1" min="-60" max="60" value="0"><span class="hint">0 = straight off the deck. A negative angle swings the other way (-20 is the same as 340). Any angle adds a flat triangular transition piece on the deck; the whole run then follows that angle.</span></label>
       <label class="field" id="depSideField" style="display:none"><span class="lab">Angle direction</span><select id="depSide"><option value="right">To the right (looking out from the deck)</option><option value="left">To the left (looking out from the deck)</option></select></label>
+      <div id="structWarn" class="hint" style="display:none;color:#c0392b;font-weight:700;margin:-4px 0 10px"></div>
       <label class="field"><span class="lab">Layout</span>
         <select id="layout"><option value="compound">Compound (segment list)</option><option value="straight">Straight run</option><option value="switchback">Switchback (hairpin)</option></select></label>
       <div class="field only-compound"><span class="lab">Segments <span class="u">(lengths in ft &mdash; fractions or 7&rsquo;6&quot; ok)</span></span><div id="segUI"></div></div>
@@ -293,7 +294,7 @@
       </div>
     </section>
   </main>
-  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.5</footer>
+  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.6</footer>
 
 <script>
 "use strict";
@@ -1301,6 +1302,19 @@ function buildSVG(p,g){
     }
   }
   var _obExt=[];
+  /* pieces after the angle piece are drawn rotated; these let the checks work in each piece's own frame */
+  var _isDn=function(q){ return _depRot && !(q.top||q.ref||q.ext); };
+  var _inv=function(x,y){ var a=-_rotDeg*Math.PI/180, dx=x-_pivXf, dy=y-_pivYf; return {x:_pivXf+dx*Math.cos(a)-dy*Math.sin(a), y:_pivYf+dx*Math.sin(a)+dy*Math.cos(a)}; };
+  var _fwd=function(x,y){ var a=_rotDeg*Math.PI/180, dx=x-_pivXf, dy=y-_pivYf; return {x:_pivXf+dx*Math.cos(a)-dy*Math.sin(a), y:_pivYf+dx*Math.sin(a)+dy*Math.cos(a)}; };
+  var _rotWrap=function(str){ return '<g transform="rotate('+(+_rotDeg.toFixed(4))+' '+_pivXf.toFixed(3)+' '+_pivYf.toFixed(3)+')">'+str+'</g>'; };
+  var _pcPoly=function(q){ var c=[[q.x0,q.y0],[q.x1,q.y0],[q.x1,q.y1],[q.x0,q.y1]].map(function(v){ return {x:v[0]/F,y:v[1]/F}; }); return _isDn(q)?c.map(function(v){ return _fwd(v.x,v.y); }):c; };
+  window._structHits=[];
+  { var _ref=null; g.pieces.forEach(function(q){ if(q.ref&&!_ref) _ref=q; });
+    if(_ref && p.showDeckRef!==false){ var _RP=[{x:_ref.x0/F+0.05,y:_ref.y0/F+0.05},{x:_ref.x1/F-0.05,y:_ref.y0/F+0.05},{x:_ref.x1/F-0.05,y:_ref.y1/F-0.05},{x:_ref.x0/F+0.05,y:_ref.y1/F-0.05}];
+      g.pieces.forEach(function(q){ if(q.ref||q.top||q.ext) return; if(_polyGap(_pcPoly(q),_RP)<0){ window._structHits.push(q.name||"A piece");
+        var o='<rect x="'+(q.x0/F).toFixed(3)+'" y="'+(q.y0/F).toFixed(3)+'" width="'+((q.x1-q.x0)/F).toFixed(3)+'" height="'+((q.y1-q.y0)/F).toFixed(3)+'" fill="#d62f1f" fill-opacity="0.18" stroke="#d62f1f" stroke-width="0.12" pointer-events="none"/>';
+        s+=_isDn(q)?_rotWrap(o):o; } });
+      window._structHits=window._structHits.filter(function(v,i,a){ return a.indexOf(v)===i; }); } }
   if(p.obstacles && p.obstacles.length){
     let ox=Infinity, oy=Infinity;
     for(const pc of g.pieces){ if(pc.ref) continue; if(pc.x0<ox)ox=pc.x0; if(pc.y0<oy)oy=pc.y0; }
@@ -1319,24 +1333,25 @@ function buildSVG(p,g){
       /* checks against the ramp pieces (plan feet) */
       var pcs=g.pieces.filter(function(q){ return !q.ref; }), lastR=null; pcs.forEach(function(q){ if(q.ramp) lastR=q; });
       var hits=[], good=null, overlays=[];
-      pcs.forEach(function(q){ var R={x0:q.x0/F,y0:q.y0/F,x1:q.x1/F,y1:q.y1/F}, segs=[];
-        for(var k=0;k<poly.length-1;k++){ var c=_clipSeg(poly[k],poly[k+1],R); if(c) segs.push(c); }
+      var _pq=function(q){ return _isDn(q)?poly.map(function(t){ return _inv(t.x,t.y); }):poly; };
+      pcs.forEach(function(q){ var R={x0:q.x0/F,y0:q.y0/F,x1:q.x1/F,y1:q.y1/F}, segs=[], PQ=_pq(q), dn=_isDn(q);
+        for(var k=0;k<PQ.length-1;k++){ var c=_clipSeg(PQ[k],PQ[k+1],R); if(c) segs.push(c); }
         if(!segs.length) return;
-        if(drive && q===lastR){ good=q; segs.forEach(function(c){ overlays.push([c,"#2e7d32"]); }); }
-        else { hits.push(q.name||"a piece"); segs.forEach(function(c){ overlays.push([c,"#d62f1f"]); }); } });
-      overlays.forEach(function(o){ var c=o[0]; s+='<line x1="'+c[0].x.toFixed(3)+'" y1="'+c[0].y.toFixed(3)+'" x2="'+c[1].x.toFixed(3)+'" y2="'+c[1].y.toFixed(3)+'" stroke="'+o[1]+'" stroke-width="0.32" stroke-opacity="0.75" stroke-linecap="round"/>'; });
+        if(drive && q===lastR){ good=q; segs.forEach(function(c){ overlays.push([c,"#2e7d32",dn]); }); }
+        else { hits.push(q.name||"a piece"); segs.forEach(function(c){ overlays.push([c,"#d62f1f",dn]); }); } });
+      overlays.forEach(function(o){ var c=o[0], ln='<line x1="'+c[0].x.toFixed(3)+'" y1="'+c[0].y.toFixed(3)+'" x2="'+c[1].x.toFixed(3)+'" y2="'+c[1].y.toFixed(3)+'" stroke="'+o[1]+'" stroke-width="0.32" stroke-opacity="0.75" stroke-linecap="round"/>'; s+=o[2]?_rotWrap(ln):ln; });
       var st={cls:"",msg:""}, nm=(ob.label||(drive?"Driveway":"Barrier"));
       if(hits.length){ var uniq=hits.filter(function(v,ix){ return hits.indexOf(v)===ix; }); st={cls:"bad",msg:nm+" crosses "+(uniq.length>1?uniq.slice(0,-1).join(", ")+(uniq.length>2?",":"")+" and "+uniq[uniq.length-1]:uniq[0])+"."}; }
       if(drive && lastR){ var hx=(lastR.ddx!=null?lastR.ddx:(lastR.dir||1)), hy=(lastR.ddy||0), E;
         var X0=lastR.x0/F,X1=lastR.x1/F,Y0=lastR.y0/F,Y1=lastR.y1/F;
         if(Math.abs(hx)>=Math.abs(hy)){ var ex=hx>0?X1:X0; E=[{x:ex,y:Y0},{x:ex,y:Y1}]; } else { var ey=hy>0?Y1:Y0; E=[{x:X0,y:ey},{x:X1,y:ey}]; }
-        var endNm=(lastR.cut==="taper"?"Taper 0":"Ramp")+" end", dmin=Infinity; for(var k2=0;k2<poly.length-1;k2++){ dmin=Math.min(dmin,_segSegDist(E[0],E[1],poly[k2],poly[k2+1])); }
+        var endNm=(lastR.cut==="taper"?"Taper 0":"Ramp")+" end", dmin=Infinity, PL=_pq(lastR); for(var k2=0;k2<PL.length-1;k2++){ dmin=Math.min(dmin,_segSegDist(E[0],E[1],PL[k2],PL[k2+1])); }
         var msg2; if(good) msg2=endNm+" reaches into the "+nm.toLowerCase()+"."; else if(dmin*12<=1) msg2=endNm+" touches the "+nm.toLowerCase()+"."; else { var _di=Math.round(dmin*12*16)/16; msg2=endNm+" is "+(_di<12?inFrac(_di)+'"':ftCompact(_di))+" from the "+nm.toLowerCase()+"."; }
         var okEnd=(good||dmin*12<=1);
         st={cls:(hits.length?"bad":(okEnd?"good":"info")), msg:(hits.length?st.msg+" ":"")+msg2};
-        s+='<circle cx="'+((E[0].x+E[1].x)/2).toFixed(3)+'" cy="'+((E[0].y+E[1].y)/2).toFixed(3)+'" r="0.16" fill="'+(okEnd?"#2e7d32":"#9a6700")+'"/>'; }
-      else if(!hits.length){ var _bd=Infinity, _bn=[]; pcs.forEach(function(q){ var c=[{x:q.x0/F,y:q.y0/F},{x:q.x1/F,y:q.y0/F},{x:q.x1/F,y:q.y1/F},{x:q.x0/F,y:q.y1/F}], d=Infinity;
-          for(var k3=0;k3<poly.length-1;k3++) for(var e=0;e<4;e++) d=Math.min(d,_segSegDist(poly[k3],poly[k3+1],c[e],c[(e+1)%4]));
+        var _em='<circle cx="'+((E[0].x+E[1].x)/2).toFixed(3)+'" cy="'+((E[0].y+E[1].y)/2).toFixed(3)+'" r="0.16" fill="'+(okEnd?"#2e7d32":"#9a6700")+'"/>'; s+=_isDn(lastR)?_rotWrap(_em):_em; }
+      else if(!hits.length){ var _bd=Infinity, _bn=[]; pcs.forEach(function(q){ var c=[{x:q.x0/F,y:q.y0/F},{x:q.x1/F,y:q.y0/F},{x:q.x1/F,y:q.y1/F},{x:q.x0/F,y:q.y1/F}], d=Infinity, PQ=_pq(q);
+          for(var k3=0;k3<PQ.length-1;k3++) for(var e=0;e<4;e++) d=Math.min(d,_segSegDist(PQ[k3],PQ[k3+1],c[e],c[(e+1)%4]));
           if(d*12<=6){ _bn.push(q.name||"a piece"); _bd=Math.min(_bd,d); } });
         if(_bn.length){ var _bi=Math.round(_bd*12*16)/16; st={cls:"info",msg:nm+" is "+(_bi>0?inFrac(_bi)+'"':"right at the edge")+" from "+_nameList(_bn)+" (closer than 6\")."}; }
         else st={cls:"good",msg:nm+" stays clear of the ramp."}; }
@@ -1382,8 +1397,16 @@ function buildSVG(p,g){
       s+='<text x="'+cax.toFixed(2)+'" y="'+(cay+0.13).toFixed(2)+'" font-size="0.4" text-anchor="'+ta+'" fill="#fff" font-weight="700">'+lab+'</text>';
       s+='</g>';
       { var _kind=circ?"circle":(sized?"rect":"point"), _in=[], _near=[], _nd=Infinity, _nm=(ob.label||"Obstacle");
-        g.pieces.forEach(function(q,qi){ if(q.ref) return; var R={x0:q.x0/F,y0:q.y0/F,x1:q.x1/F,y1:q.y1/F}, gap=_shapeRectGap(R,mx,my,_kind,hw,hh), pn=q.name||"a piece";
-          if(gap<=0){ _in.push(pn);
+        g.pieces.forEach(function(q,qi){ if(q.ref) return; var R={x0:q.x0/F,y0:q.y0/F,x1:q.x1/F,y1:q.y1/F}, pn=q.name||"a piece", dn=_isDn(q), gap;
+          if(!dn) gap=_shapeRectGap(R,mx,my,_kind,hw,hh);
+          else if(_kind!=="rect"){ var _c=_inv(mx,my); gap=_shapeRectGap(R,_c.x,_c.y,_kind,hw,hh); }
+          else gap=_polyGap([[mx-hw,my-hh],[mx+hw,my-hh],[mx+hw,my+hh],[mx-hw,my+hh]].map(function(v){ return _inv(v[0],v[1]); }),[{x:R.x0,y:R.y0},{x:R.x1,y:R.y0},{x:R.x1,y:R.y1},{x:R.x0,y:R.y1}]);
+          if(gap<=0 && dn){ _in.push(pn); var cid2="obr"+_oi+"_"+qi;
+            s+='<clipPath id="'+cid2+'"><rect x="'+R.x0.toFixed(3)+'" y="'+R.y0.toFixed(3)+'" width="'+(R.x1-R.x0).toFixed(3)+'" height="'+(R.y1-R.y0).toFixed(3)+'" transform="rotate('+(+_rotDeg.toFixed(4))+' '+_pivXf.toFixed(3)+' '+_pivYf.toFixed(3)+')"/></clipPath>';
+            if(_kind==="rect") s+='<rect x="'+(mx-hw).toFixed(3)+'" y="'+(my-hh).toFixed(3)+'" width="'+(2*hw).toFixed(3)+'" height="'+(2*hh).toFixed(3)+'" fill="#d62f1f" fill-opacity="0.45" clip-path="url(#'+cid2+')" pointer-events="none"/>';
+            else if(_kind==="circle") s+='<circle cx="'+mx.toFixed(3)+'" cy="'+my.toFixed(3)+'" r="'+hw.toFixed(3)+'" fill="#d62f1f" fill-opacity="0.45" clip-path="url(#'+cid2+')" pointer-events="none"/>';
+            else s+='<circle cx="'+mx.toFixed(3)+'" cy="'+my.toFixed(3)+'" r="0.45" fill="none" stroke="#d62f1f" stroke-width="0.1" pointer-events="none"/>'; }
+          else if(gap<=0){ _in.push(pn);
             if(_kind==="rect"){ var ix0=Math.max(R.x0,mx-hw),iy0=Math.max(R.y0,my-hh),ix1=Math.min(R.x1,mx+hw),iy1=Math.min(R.y1,my+hh); if(ix1>ix0&&iy1>iy0) s+='<rect x="'+ix0.toFixed(3)+'" y="'+iy0.toFixed(3)+'" width="'+(ix1-ix0).toFixed(3)+'" height="'+(iy1-iy0).toFixed(3)+'" fill="#d62f1f" fill-opacity="0.45" stroke="#d62f1f" stroke-width="0.04" pointer-events="none"/>'; }
             else if(_kind==="circle"){ var cid="obc"+_oi+"_"+qi; s+='<clipPath id="'+cid+'"><rect x="'+R.x0.toFixed(3)+'" y="'+R.y0.toFixed(3)+'" width="'+(R.x1-R.x0).toFixed(3)+'" height="'+(R.y1-R.y0).toFixed(3)+'"/></clipPath><circle cx="'+mx.toFixed(3)+'" cy="'+my.toFixed(3)+'" r="'+hw.toFixed(3)+'" fill="#d62f1f" fill-opacity="0.45" clip-path="url(#'+cid+')" pointer-events="none"/>'; }
             else s+='<circle cx="'+mx.toFixed(3)+'" cy="'+my.toFixed(3)+'" r="0.45" fill="none" stroke="#d62f1f" stroke-width="0.1" pointer-events="none"/>'; }
@@ -1617,6 +1640,8 @@ function parseObstacles(txt){
   }
   return out;
 }
+/* departure angle as typed, folded into -180..180: 340 -> -20. A negative angle swings to the other side. */
+function _depNorm(){ if(getVal("depAngleOn")!=="yes") return 0; var a=parseFloat(document.getElementById("depAngle").value); if(!isFinite(a)) return 0; a=((a%360)+360)%360; if(a>180) a-=360; return a; }
 function readParams(){
   const _DIMS={deckHeight:0,topW:0,topD:0,existingLen:1,existingDepth:1,doorWidth:0,doorOffset:0,stepDepth:0,stepWidth:0,notchWidth:0,notchDepth:0,notchOffset:0,rampRun:0,width:0,hairpinLen:0,turnDepth:0,restW:0,restD:0,handrailHeight:0,postSpacingMax:0,groundDrop:0};
   const num=id=>{ const v=document.getElementById(id).value; if(id in _DIMS){ const d=dimIn(v,_DIMS[id]===1); return isFinite(d)?(_DIMS[id]===1?d/12:d):0; } return parseFloat(v)||0; };
@@ -1624,7 +1649,7 @@ function readParams(){
   const blank=id=>!(num(id)>0);
   return {client:(document.getElementById("custFirst").value.trim()+" "+document.getElementById("custLast").value.trim()).trim(),custFirst:document.getElementById("custFirst").value.trim(),custLast:document.getElementById("custLast").value.trim(),custVer:document.getElementById("custVer").value.trim(),custAddress:document.getElementById("custAddress").value.trim(),custCity:document.getElementById("custCity").value.trim(),custState:document.getElementById("custState").value.trim(),custPhone:document.getElementById("custPhone").value.trim(),mapApp:document.getElementById("mapApp").value,projectType:document.getElementById("projectType").value.trim(),notes:document.getElementById("notes").value,obstacles:(function(){ var a=parseObstacles(document.getElementById("obstacles").value), om=[]; try{ om=JSON.parse(document.getElementById("obMeas").value||"[]")||[]; }catch(_){ om=[]; }
       a.forEach(function(o,i){ var q=om[i]; if(o.isLine){ o.kind=(q&&q.kind)||"drive"; o.curve=(q&&q.curve)||"straight"; o.pts=((q&&q.pts)||[]).filter(function(t){ return t&&t.x!=null&&t.y!=null; }).map(function(t){ return {x:+t.x,y:+t.y,locked:!!(t.m&&t.m.mode&&t.m.mode!=="drag")}; }); } }); return a; })(),refPts:(function(){ try{ var a=JSON.parse(document.getElementById("refPts").value||"[]"); return Array.isArray(a)?a:[]; }catch(_){ return []; } })(),layout:document.getElementById("layout").value,segments:document.getElementById("segments").value,hasTopLanding:(getVal("attachExisting")||getVal("hasTopLanding")),
-    deckHeight:(num("deckHeight")||24),rampRun:(num("rampRun")||96),targetSlope:document.getElementById("targetSlope").value,width:(document.getElementById("layout").value==="compound"?40:(num("width")||40)),startSide:document.getElementById("startSide").value,depAngle:(getVal("depAngleOn")==="yes"?(num("depAngle")||0):0),depSide:document.getElementById("depSide").value,
+    deckHeight:(num("deckHeight")||24),rampRun:(num("rampRun")||96),targetSlope:document.getElementById("targetSlope").value,width:(document.getElementById("layout").value==="compound"?40:(num("width")||40)),startSide:document.getElementById("startSide").value,depAngle:Math.abs(_depNorm()),depSide:((_depNorm()<0)?(document.getElementById("depSide").value==="left"?"right":"left"):document.getElementById("depSide").value),
     runs:Math.max(1,Math.round(num("runs"))),align:document.getElementById("align").value,rampOverrides:(getVal("useOverrides")?parseOverrides(document.getElementById("rampOverrides").value):{}),rampOffsets:(getVal("useOverrides")?parseOffsets(document.getElementById("rampOffsets").value):{}),sameSize:getVal("sameSize"),rampRuns:parseFloatList(document.getElementById("rampRuns").value),rampWidths:parseFloatList(document.getElementById("rampWidths").value),restWidths:parseFloatList(document.getElementById("restWidths").value),restDepths:parseFloatList(document.getElementById("restDepths").value),turnDepths:parseFloatList(document.getElementById("turnDepths").value),
     legs:parseList(document.getElementById("legs").value),gap:Math.max(16,(num("hairpinLen")||96)-2*(num("width")||40)),turnDepth:(num("turnDepth")||48),
     topW:(getVal("attachExisting")?num("existingLen")*12:(num("topW")||60)),topD:(getVal("attachExisting")?num("existingDepth")*12:(num("topD")||60)),topExt:(getVal("topExtOn")==="yes"?document.getElementById("topExt").value:""),restW:num("restW"),restD:num("restD"),restAfter:parseList(document.getElementById("restAfter").value),
@@ -1798,6 +1823,7 @@ function render(){
   const p=readParams();
   { const _rf=document.getElementById("refFrom"); if(_rf){ const h=(p.deckRefSide==="top"||p.deckRefSide==="bottom"); _rf.options[0].text=h?"Left end":"Top end"; _rf.options[1].text=h?"Right end":"Bottom end"; } }
   { const _dsf=document.getElementById("depSideField"); if(_dsf) _dsf.style.display=((+p.depAngle||0)>0.01)?"":"none"; }
+
   {const go=document.getElementById("gapOut"); if(go) go.textContent=(p.layout==="switchback")?("= "+Math.round(p.gap)+String.fromCharCode(34)+" gap between the ramps"):"";}
   if(p.targetSlope!=="manual"){
     const totalRamps=(p.layout==="switchback")?(p.legs.reduce((a,b)=>a+b,0)||1):p.runs;
@@ -1868,6 +1894,7 @@ function render(){
   try{ rampNeeded(p); }catch(e){}
   try{ svAfterRender(g,p); }catch(e){}
   try{ segAfterRender(p); }catch(e){}
+  { const _sw=document.getElementById("structWarn"), _sh=window._structHits||[]; if(_sw){ if(_sh.length){ _sw.textContent=_nameList(_sh)+(_sh.length>1?" cross":" crosses")+" the existing structure."; _sw.style.display="block"; } else _sw.style.display="none"; } }
   try{ obAfterRender(); }catch(e){}
   try{ measAfterRender(); }catch(e){}
 }
@@ -2240,6 +2267,14 @@ function _shapeRectGap(R,cx,cy,kind,hw,hh){
   var qx=Math.max(R.x0,Math.min(R.x1,cx)), qy=Math.max(R.y0,Math.min(R.y1,cy)), d=Math.hypot(cx-qx,cy-qy), inside=(cx>R.x0&&cx<R.x1&&cy>R.y0&&cy<R.y1);
   if(kind==="circle"){ if(inside) return -1; return d-hw<=1e-3?(d<hw-1e-3?-1:0):d-hw; }
   return inside?-1:d; }
+/* convex polygon gap (feet): -1 when they overlap, else the shortest distance between them */
+function _polyGap(A,B){ var sep=false, axes=[];
+  [A,B].forEach(function(P){ for(var i=0;i<P.length;i++){ var a=P[i], b=P[(i+1)%P.length]; axes.push({x:-(b.y-a.y),y:b.x-a.x}); } });
+  for(var k=0;k<axes.length;k++){ var ax=axes[k], L=Math.hypot(ax.x,ax.y)||1, pa=A.map(function(p){ return (p.x*ax.x+p.y*ax.y)/L; }), pb=B.map(function(p){ return (p.x*ax.x+p.y*ax.y)/L; });
+    if(Math.max.apply(null,pa)<=Math.min.apply(null,pb)+1e-4||Math.max.apply(null,pb)<=Math.min.apply(null,pa)+1e-4){ sep=true; break; } }
+  if(!sep) return -1; var d=Infinity;
+  for(var i=0;i<A.length;i++) for(var j=0;j<B.length;j++) d=Math.min(d,_segSegDist(A[i],A[(i+1)%A.length],B[j],B[(j+1)%B.length]));
+  return d; }
 function _nameList(a){ a=a.filter(function(v,i){ return a.indexOf(v)===i; }); return a.length>1?a.slice(0,-1).join(", ")+(a.length>2?",":"")+" and "+a[a.length-1]:a[0]; }
 function _ptSegDist(p,a,b){ var dx=b.x-a.x,dy=b.y-a.y,L=dx*dx+dy*dy,t=L?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/L)):0; return Math.hypot(p.x-a.x-dx*t,p.y-a.y-dy*t); }
 function _segSegDist(a,b,c,d){ var o=function(p,q,r){ return (q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x); };
@@ -2446,7 +2481,7 @@ function copyText(btn){
   function fallback(){ var ta=document.createElement("textarea"); ta.value=txt; ta.setAttribute("readonly",""); ta.style.position="fixed"; ta.style.opacity="0"; document.body.appendChild(ta); ta.select(); try{ done(document.execCommand("copy")); }catch(e){ done(false); } ta.remove(); }
 }
 function saveDesign(){
-  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.5",savedAt:new Date().toISOString(),params:{}};
+  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.6",savedAt:new Date().toISOString(),params:{}};
   ids.forEach(id=>{data.params[id]=getVal(id);});
   const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
   const url=URL.createObjectURL(blob),a=document.createElement("a");
