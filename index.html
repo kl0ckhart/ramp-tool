@@ -63,7 +63,7 @@
 </style>
 </head>
 <body>
-  <header><div class="brand">Care Construction</div><div class="ver">v0.9.7</div></header>
+  <header><div class="brand">Care Construction</div><div class="ver">v0.9.8</div></header>
   <div class="sub"><b id="clientLabel"><span class="ph">[client name]</span></b></div>
 
   <main>
@@ -294,7 +294,7 @@
       </div>
     </section>
   </main>
-  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.7</footer>
+  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.8</footer>
 
 <script>
 "use strict";
@@ -2388,7 +2388,6 @@ function buildTextExport(){
   return L.join("\n")+"\n";
 }
 /* ---- Send PDF: build the drawing as a PDF inside the app (works offline and from the iPad home-screen icon), then open the Share sheet ---- */
-var _pdfReady=null;
 function _pdfFix(t){ return String(t).replace(/\u0338/g,"").replace(/\u2713/g,"ok").replace(/[\u2717\u2718]/g,"x").replace(/\u26a0\ufe0f?/g,"!").replace(/\u2192/g,"->").replace(/\u2265/g,">=").replace(/\u2264/g,"<=").replace(/\u2033/g,'"').replace(/\u2032/g,"'").replace(/\u2212/g,"-").replace(/\u00a0/g," ").replace(/[^\x00-\xff\u2018\u2019\u201c\u201d\u2013\u2014\u2022\u2026]/g,""); }
 /* Draw an HTML element's text into the PDF keeping its colors, bold and monospace runs; block children start new lines. Returns height used (pt). */
 function _pdfRich(doc,el,x,y,maxW,draw){
@@ -2457,18 +2456,55 @@ async function buildPdf(){
   var name=((ln2||"ramp")+(vv?"_v"+vv:"")).replace(/[^\w-]+/g,"_")+"-drawing.pdf";
   return new File([doc.output("blob")],name,{type:"application/pdf"});
 }
-async function sendPdf(btn){
+async function sendPdf(btn,mk){
+  mk=mk||buildPdf;
   var label="Send PDF", set=function(t,dis){ btn.textContent=t; btn.disabled=!!dis; };
   var share=async function(f){
     if(navigator.canShare && navigator.canShare({files:[f]})){ await navigator.share({files:[f],title:f.name}); return "shared"; }
     var u=URL.createObjectURL(f), a=document.createElement("a"); a.href=u; a.download=f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){ URL.revokeObjectURL(u); },4000); return "saved"; };
   try{
-    if(_pdfReady){ var f0=_pdfReady; _pdfReady=null; set(label); await share(f0); return; }
+    if(btn._pdfReady){ var f0=btn._pdfReady; btn._pdfReady=null; set(label); await share(f0); return; }
     set("Making PDF\u2026",true);
-    var f=await buildPdf();
+    var f=await mk();
     try{ await share(f); set(label); }
-    catch(e){ if(e&&e.name==="AbortError"){ set(label); return; } _pdfReady=f; set("PDF ready \u2014 tap to send"); }
+    catch(e){ if(e&&e.name==="AbortError"){ set(label); return; } btn._pdfReady=f; set("PDF ready \u2014 tap to send"); }
   }catch(e){ set(label); alertBox("Couldn\u2019t make the PDF: "+(e&&e.message?e.message:e)); }
+}
+/* Explain-length popup as a one-page PDF: same header as the drawing PDF, then the popup's content (no slider). */
+async function buildExpPdf(){
+  var J=window.jspdf; if(!J||!J.jsPDF) throw new Error("PDF maker not loaded");
+  var doc=new J.jsPDF({orientation:"portrait",unit:"pt",format:"letter"}), W=612, M=54, avW=W-2*M, y=M, $=function(id){ return document.getElementById(id); };
+  var bold=function(sz,c){ doc.setFont("helvetica","bold"); doc.setFontSize(sz); doc.setTextColor(c[0],c[1],c[2]); };
+  bold(15,[17,24,39]); doc.text("Care Construction",M,y+12); y+=26;
+  doc.setFontSize(12); doc.text(_pdfFix($("clientLabel").textContent.replace(/\s+/g," ").trim()),M,y+10); y+=30;
+  bold(15,[34,36,43]); doc.text(_pdfFix($("expCard").querySelector("h3").textContent),M,y+12); y+=22;
+  doc.setFont("helvetica","normal"); doc.setFontSize(10.5); doc.setTextColor(107,114,128); doc.text("The 1-to-12 rule.",M,y+9); y+=18;
+  var sv=$("exp_svy"); if(sv.style.display!=="none"&&sv.textContent){ y+=_pdfRich(doc,sv,M,y,avW,true)+4; }
+  var H=$("exp_hIn").textContent, cx=W/2;
+  var big=function(n,u){ bold(26,[34,36,43]); var nw=doc.getTextWidth(n); doc.setFont("helvetica","bold"); doc.setFontSize(13); var uw=doc.getTextWidth(" "+u), x0=cx-(nw+uw)/2;
+    bold(26,[34,36,43]); doc.text(n,x0,y+22); doc.setFontSize(13); doc.setTextColor(107,114,128); doc.text(" "+u,x0+nw,y+22); y+=32; };
+  y+=4; big(H,"inches up");
+  doc.setDrawColor(154,160,168); doc.setLineWidth(1.2); doc.line(cx,y,cx,y+14); doc.line(cx-4,y+10,cx,y+14); doc.line(cx+4,y+10,cx,y+14); y+=18;
+  big(H,"feet of ramp");
+  doc.setFont("helvetica","normal"); doc.setFontSize(9.5); doc.setTextColor(107,114,128); doc.text(_pdfFix("length of ramp only \u2014 not counting rests or landings"),cx,y+4,{align:"center"}); y+=18;
+  var rule=$("expCard").querySelector(".exprule"), pad=9, rh=_pdfRich(doc,rule,0,0,avW-pad*2,false)+pad*2;
+  doc.setFillColor(238,245,251); doc.setDrawColor(207,224,240); doc.setLineWidth(0.75); doc.roundedRect(M,y,avW,rh,6,6,"FD"); _pdfRich(doc,rule,M+pad,y+pad,avW-pad*2,true); y+=rh+10;
+  var svg=$("exp_viz").querySelector("svg");
+  if(svg){ var c=svg.cloneNode(true), vb=svg.viewBox.baseVal, h=avW*vb.height/vb.width;
+    c.querySelectorAll("text").forEach(function(t){ t.textContent=_pdfFix(t.textContent); }); c.setAttribute("font-family","courier");
+    var hold=document.createElement("div"); hold.style.cssText="position:absolute;left:-99999px;top:0;width:10px;height:10px;overflow:hidden"; hold.appendChild(c); document.body.appendChild(hold);
+    try{ await doc.svg(c,{x:M,y:y,width:avW,height:h}); } finally { hold.remove(); } y+=h+10; }
+  var notes=$("expCard").querySelectorAll(".expnote");
+  y+=_pdfRich(doc,notes[0],M,y,avW,true)+6;
+  doc.setFontSize(10.5);
+  Array.prototype.forEach.call($("exp_bd").querySelectorAll("tr"),function(tr){ var td=tr.querySelectorAll("td"), tot=tr.classList.contains("tot");
+    if(tot){ doc.setDrawColor(34,36,43); doc.setLineWidth(1.5); doc.line(M,y,M+avW,y); }
+    doc.setFont("helvetica",tot?"bold":"normal"); doc.setTextColor(34,36,43);
+    doc.text(_pdfFix(td[0].textContent),M+6,y+14); doc.text(_pdfFix(td[1].textContent),M+avW-6,y+14,{align:"right"});
+    if(!tot){ doc.setDrawColor(230,230,230); doc.setLineWidth(0.75); doc.line(M,y+21,M+avW,y+21); } y+=21; });
+  y+=12; _pdfRich(doc,notes[1],M,y,avW,true);
+  var ln=$("custLast").value.trim(), vv=$("custVer").value.trim();
+  return new File([doc.output("blob")],((ln||"ramp")+(vv?"_v"+vv:"")).replace(/[^\w-]+/g,"_")+"-ramp-length.pdf",{type:"application/pdf"});
 }
 function alertBox(msg){ var d=document.createElement("div"); d.textContent=msg; d.style.cssText="position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#c0392b;color:#fff;padding:10px 14px;border-radius:9px;font:600 14px system-ui;z-index:9999;max-width:90vw"; document.body.appendChild(d); setTimeout(function(){ d.remove(); },5000); }
 function exportText(){
@@ -2482,7 +2518,7 @@ function copyText(btn){
   function fallback(){ var ta=document.createElement("textarea"); ta.value=txt; ta.setAttribute("readonly",""); ta.style.position="fixed"; ta.style.opacity="0"; document.body.appendChild(ta); ta.select(); try{ done(document.execCommand("copy")); }catch(e){ done(false); } ta.remove(); }
 }
 function saveDesign(){
-  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.7",savedAt:new Date().toISOString(),params:{}};
+  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.8",savedAt:new Date().toISOString(),params:{}};
   ids.forEach(id=>{data.params[id]=getVal(id);});
   const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
   const url=URL.createObjectURL(blob),a=document.createElement("a");
@@ -2565,6 +2601,7 @@ updateVisibility();
     <p class="expnote"><b>&ldquo;After the first section we&rsquo;re lower &mdash; why keep going?&rdquo;</b><br>The height you have <i>left</i> still costs a foot per inch. It doesn&rsquo;t shrink the ramp &mdash; it <i>is</i> the ramp.</p>
     <table id="exp_bd" class="expbd"></table>
     <p class="expnote"><b>Landings &amp; switchbacks:</b> flat landings don&rsquo;t gain height &mdash; they only add length. A switchback folds the same <b><span id="exp_rFt3">21</span>&nbsp;ft</b> into a smaller footprint; you still walk it all.</p>
+    <div style="text-align:right;margin-top:14px"><button class="print" onclick="sendPdf(this,buildExpPdf)">Send PDF</button></div>
   </div>
 </div>
 <script>
