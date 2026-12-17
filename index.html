@@ -63,7 +63,7 @@
 </style>
 </head>
 <body>
-  <header><div class="brand">Care Construction</div><div class="ver">v0.9.11</div></header>
+  <header><div class="brand">Care Construction</div><div class="ver">v0.9.12</div></header>
   <div class="sub"><b id="clientLabel"><span class="ph">[client name]</span></b></div>
 
   <main>
@@ -245,6 +245,7 @@
       <p class="hint" style="margin:0 0 8px">Paste these into your FreeCAD macro's parameter block. Updates live as you edit.</p>
       <textarea id="fcexport" rows="7" readonly style="font-size:12px;line-height:1.3"></textarea>
       <button class="sec" id="fccopy" onclick="copyFreecad()" style="margin-top:8px">Copy for FreeCAD</button>
+      <button class="sec" onclick="downloadFreecad(this)" style="margin-top:8px">Download FreeCAD macro</button>
 
       <details style="margin-top:16px">
         <summary class="sechead" style="cursor:pointer">Survey tools checklist</summary>
@@ -294,7 +295,7 @@
       </div>
     </section>
   </main>
-  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.11</footer>
+  <footer>Runs entirely on this device — nothing you type is uploaded or saved anywhere. &middot; Care Construction Ramp Project v0.9.12</footer>
 
 <script>
 "use strict";
@@ -1831,6 +1832,74 @@ function buildFreecad(p,g){
   if(p.showSteps){ L.push("STEP_COUNT     = "+p.numSteps); L.push("STEP_DEPTH     = "+q(p.stepDepth)); L.push("STEP_WIDTH     = "+q(p.stepWidth)); }
   return L.join("\n");
 }
+/* ---- FreeCAD: a complete macro for the current design (step 1: ramps, landings, angle piece, existing structure, steps, notch) ---- */
+var _FC_BODY="import FreeCAD as App\nimport Part\nimport math\n\nIN = 25.4\ntry:\n    App.Units.setSchema(App.Units.Schema.ImperialDecimal)\nexcept Exception:\n    try:\n        App.ParamGet(\"User parameter:BaseApp/Preferences/Units\").SetInt(\"UserSchema\", 3)\n    except Exception:\n        pass\n\n# Reuse the job's document if it is open (so a TechDraw page you add stays put);\n# only this macro's own pieces (names starting with PREFIX) are replaced.\nPREFIX = \"Ramp_\"\ndoc = App.listDocuments().get(DOC_NAME) or App.newDocument(DOC_NAME)\nApp.setActiveDocument(doc.Name)\nfor _o in list(doc.Objects):\n    if _o.Name.startswith(PREFIX):\n        try:\n            doc.removeObject(_o.Name)\n        except Exception:\n            pass\n\ndef V(x, y, z):\n    return App.Vector(x*IN, y*IN, z*IN)\n\ndef color(o, rgb, transparency=0):\n    try:\n        o.ViewObject.ShapeColor = rgb\n        if transparency:\n            o.ViewObject.Transparency = transparency\n    except Exception:\n        pass\n\ndef add(name, label, shape, rgb, transparency=0):\n    o = doc.addObject(\"Part::Feature\", PREFIX + name)\n    o.Shape = shape\n    o.Label = label\n    color(o, rgb, transparency)\n    return o\n\ndef slab(ox, oy, ux, uy, L, vx, vy, zh, zl):\n    # side profile along the walking direction, pushed sideways across the width.\n    # Top runs zh -> zl; framing is T thick under it, never below the ground (taper 0).\n    prof = [(0.0, zh), (L, zl), (L, max(0.0, zl - T)), (0.0, max(0.0, zh - T))]\n    pts = []\n    for s, z in prof:\n        q = V(ox + ux*s, oy + uy*s, z)\n        if not pts or (q - pts[-1]).Length > 1e-6:\n            pts.append(q)\n    if (pts[0] - pts[-1]).Length < 1e-6:\n        pts.pop()\n    pts.append(pts[0])\n    return Part.Face(Part.makePolygon(pts)).extrude(V(vx, vy, 0))\n\ndef flat_poly(xy, z0, z1):\n    pts = [V(x, y, z0) for x, y in xy]\n    pts.append(pts[0])\n    return Part.Face(Part.makePolygon(pts)).extrude(V(0, 0, z1 - z0))\n\nTAN   = (0.80, 0.65, 0.45)\nGREEN = (0.66, 0.82, 0.62)\nGRAY  = (0.55, 0.55, 0.58)\nWEDGE_COL = (0.79, 0.71, 0.60)\n\nmade = {}\nramps = []\nfor (key, label, kind, ox, oy, ux, uy, L, vx, vy, zh, zl) in PIECES:\n    rgb = TAN if kind == \"ramp\" else (GRAY if kind == \"existing\" else GREEN)\n    o = add(key, label, slab(ox, oy, ux, uy, L, vx, vy, zh, zl), rgb)\n    made[key] = o\n    if kind == \"ramp\":\n        ramps.append(o)\n\nif WEDGE:\n    add(\"Angle_piece\", \"Angle piece (%g deg)\" % ANGLE_DEG, flat_poly(WEDGE, DECK - T, DECK), WEDGE_COL)\n\nif EXISTING:\n    x0, y0, x1, y1 = EXISTING\n    add(\"Existing_structure\", \"Existing structure\", flat_poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], 0.0, DECK), GRAY, 45)\n\nif NOTCH and TOP_KEY in made:\n    x0, y0, x1, y1 = NOTCH\n    cut = flat_poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], DECK - T - 1, DECK + 1)\n    try:\n        made[TOP_KEY].Shape = made[TOP_KEY].Shape.cut(cut)\n    except Exception as e:\n        App.Console.PrintWarning(\"Notch skipped (%s)\\n\" % e)\n\nif STEPS:\n    ox, oy, ux, uy, vx, vy, n, depth = STEPS\n    tread, riser = depth / n, DECK / n\n    prof = [(0.0, 0.0), (0.0, DECK)]\n    for k in range(1, n + 1):\n        top = DECK - (k - 1)*riser\n        prof += [(k*tread, top), (k*tread, top - riser)]\n    pts = [V(ox + ux*s, oy + uy*s, z) for s, z in prof]\n    out = []\n    for q in pts:\n        if not out or (q - out[-1]).Length > 1e-6:\n            out.append(q)\n    out.append(out[0])\n    steps = Part.Face(Part.makePolygon(out)).extrude(V(vx, vy, 0))\n    add(\"Existing_steps\", \"Existing steps\", steps, GRAY)\n    for o in ramps:\n        try:\n            if o.Shape.common(steps).Volume > 1e-3:\n                o.Shape = o.Shape.cut(steps)\n            color(o, TAN, 40)\n        except Exception:\n            pass\n\ndoc.recompute()\ntry:\n    import FreeCADGui as Gui\n    Gui.activeDocument().activeView().viewIsometric()\n    Gui.SendMsgToActiveView(\"ViewFit\")\nexcept Exception:\n    pass\n\nprint(\"=\" * 60)\nprint(SUMMARY)\nprint(\"=\" * 60)\n";
+function buildFreecadMacro(p,gp){
+  var T=5.5, deck=+p.deckHeight||0, d=gp._dep, r4=function(v){ return Math.round(v*10000)/10000; };
+  var tot=0; gp.pieces.forEach(function(pc){ if(pc.ramp) tot+=(pc.run||(pc.x1-pc.x0)); });
+  var fc=function(x,y,rot){ if(rot&&d){ var r=_depRot(d,x,y,1); x=r[0]; y=r[1]; } return [x,-y]; };
+  var rows=[], z=deck, n=0, existing=null, topKey=null, ramp1=null;
+  gp.pieces.forEach(function(pc){
+    if(pc.ref){ if(!existing) existing=pc; return; }
+    var kind, zh, zl;
+    if(pc.top||pc.ext){ kind=(pc.top&&p.attachExisting)?"existing":"top"; zh=zl=deck; }
+    else if(pc.ramp){ var run=(pc.run||(pc.x1-pc.x0)), ri=tot>0?run/tot*deck:0; kind="ramp"; zh=z; zl=z-ri; z=zl; if(!ramp1) ramp1=pc; }
+    else { kind="flat"; zh=zl=z; }
+    var ox,oy,ux,uy,L,vx,vy;
+    if(pc.ramp && Math.abs(pc.ddy||0)>Math.abs(pc.ddx||0)){ L=pc.y1-pc.y0; vx=pc.x1-pc.x0; vy=0; ux=0; uy=(pc.ddy>=0?1:-1); ox=pc.x0; oy=(uy>0?pc.y0:pc.y1); }
+    else if(pc.ramp){ L=pc.x1-pc.x0; vx=0; vy=pc.y1-pc.y0; uy=0; ux=((pc.ddx==null||pc.ddx>=0)?1:-1); ox=(ux>0?pc.x0:pc.x1); oy=pc.y0; }
+    else { L=pc.x1-pc.x0; vx=0; vy=pc.y1-pc.y0; ux=1; uy=0; ox=pc.x0; oy=pc.y0; }
+    var rot=!!(d&&_depDn(pc)), O=fc(ox,oy,rot), U=fc(ox+ux,oy+uy,rot), Vv=fc(ox+vx,oy+vy,rot);
+    n++; var key=(n<10?"0":"")+n+"_"+String(pc.name||kind).replace(/[^A-Za-z0-9]+/g,"_");
+    if(pc.top && !topKey) topKey=key;
+    rows.push('    ("'+key+'", '+JSON.stringify(_pdfFix(pc.name||kind))+', "'+kind+'", '+[O[0],O[1],U[0]-O[0],U[1]-O[1],L,Vv[0]-O[0],Vv[1]-O[1],zh,Math.max(0,zl)].map(r4).join(", ")+'),'); });
+  var L=[], cl=document.getElementById("clientLabel").textContent.replace(/\s+/g," ").trim(), ln=(p.custLast||"").trim(), vv=(p.custVer||"").trim();
+  var docName=("Ramp_"+(ln||"design")+(vv?"_v"+vv:"")).replace(/[^A-Za-z0-9_]+/g,"_");
+  L.push("# =============================================================================");
+  L.push("#  "+_pdfFix("Care Construction \u2014 "+cl));
+  L.push("#  Made by Ramp Project "+((document.querySelector(".ver")||{}).textContent||"")+" on "+new Date().toLocaleDateString()+". Units: inches.");
+  L.push("#  Builds the ramps, landings, angle piece, existing structure, steps and notch.");
+  L.push("# =============================================================================");
+  L.push("#  RUN:  View menu -> Panels -> Python console, then paste ONE line (fix the path):");
+  L.push('#        exec(open("/Users/YOURNAME/Downloads/'+docName+'.FCMacro").read())');
+  L.push("#  Running it again replaces these pieces in the same document.");
+  L.push("# =============================================================================");
+  L.push("");
+  L.push('DOC_NAME  = "'+docName+'"');
+  L.push("DECK      = "+r4(deck)+"   # top of deck / top landing above ground");
+  L.push("T         = "+T+"   # framing + decking thickness under the walking surface");
+  L.push("ANGLE_DEG = "+(d?r4(+p.depAngle):0));
+  L.push("");
+  L.push("# (name, label, kind, start x, start y, along x, along y, length, across x, across y, top at start, top at end)");
+  L.push("PIECES = ["); rows.forEach(function(r){ L.push(r); }); L.push("]");
+  L.push("WEDGE = "+(d?"["+d.wedge.map(function(c){ var q=fc(c[0],c[1],false); return "("+r4(q[0])+", "+r4(q[1])+")"; }).join(", ")+"]":"None"));
+  if(existing){ var a=fc(existing.x0,existing.y0,false), b=fc(existing.x1,existing.y1,false); L.push("EXISTING = ("+[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])].map(r4).join(", ")+")"); }
+  else L.push("EXISTING = None");
+  L.push('TOP_KEY = "'+(topKey||"")+'"');
+  var tl=gp.pieces.find(function(pc){ return pc.top; });
+  if(p.notchEnable && p.notchWidth>0 && p.notchDepth>0 && tl){ var cx=(p.notchX!=null?p.notchX*12:(tl.x0+tl.x1)/2), cy=(p.notchY!=null?p.notchY*12:tl.y0+p.notchDepth/2);
+    var a2=fc(cx-p.notchWidth/2,cy-p.notchDepth/2,false), b2=fc(cx+p.notchWidth/2,cy+p.notchDepth/2,false);
+    L.push("NOTCH = ("+[Math.min(a2[0],b2[0]),Math.min(a2[1],b2[1]),Math.max(a2[0],b2[0]),Math.max(a2[1],b2[1])].map(r4).join(", ")+")"); }
+  else L.push("NOTCH = None");
+  if(p.showSteps && ramp1 && p.stepDepth>0 && p.stepWidth>0){
+    var along=Math.abs(ramp1.ddy||0)>Math.abs(ramp1.ddx||0), ux2=along?0:((ramp1.ddx==null||ramp1.ddx>=0)?1:-1), uy2=along?(ramp1.ddy>=0?1:-1):0;
+    var hx=along?(ramp1.x0+ramp1.x1)/2:(ux2>0?ramp1.x0:ramp1.x1), hy=along?(uy2>0?ramp1.y0:ramp1.y1):(ramp1.y0+ramp1.y1)/2;
+    var sx=hx-(along?p.stepWidth/2:0), sy=hy-(along?0:p.stepWidth/2), S0=fc(sx,sy,false), S1=fc(sx+ux2,sy+uy2,false), S2=fc(sx+(along?p.stepWidth:0),sy+(along?0:p.stepWidth),false);
+    L.push("STEPS = ("+[S0[0],S0[1],S1[0]-S0[0],S1[1]-S0[1],S2[0]-S0[0],S2[1]-S0[1]].map(r4).join(", ")+", "+Math.max(1,Math.round(p.numSteps||1))+", "+r4(p.stepDepth)+")"); }
+  else L.push("STEPS = None");
+  var sm=_pdfFix(cl)+" | deck "+inFrac(deck)+'" | slope 1:'+(gp.slopeRatio||0).toFixed(1)+" | "+gp.pieces.filter(function(q){ return q.ramp; }).length+" ramps"+(d?" | angle "+p.depAngle+" deg":"");
+  L.push("SUMMARY = "+JSON.stringify(sm));
+  L.push(""); L.push("# ------------------------------------------------------------------ BUILD");
+  /* plain ASCII so FreeCAD reads it on any setup */
+  var txt=(L.join("\n")+"\n"+_FC_BODY).replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').replace(/[\u2013\u2014]/g,"-").replace(/[^\x00-\x7f]/g,"");
+  return {name:docName+".FCMacro", text:txt};
+}
+function downloadFreecad(btn){
+  try{ var m=buildFreecadMacro(window._fcP,window._fcG), f=new Blob([m.text],{type:"text/plain"}), u=URL.createObjectURL(f), a=document.createElement("a");
+    a.href=u; a.download=m.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){ URL.revokeObjectURL(u); },4000);
+    if(btn){ btn.textContent="Downloaded"; setTimeout(function(){ btn.textContent="Download FreeCAD macro"; },1700); } }
+  catch(e){ alertBox("Couldn\u2019t make the macro: "+(e&&e.message?e.message:e)); }
+}
 function copyFreecad(){
   const ta=document.getElementById("fcexport"); if(!ta) return;
   ta.focus(); ta.select(); try{ta.setSelectionRange(0,999999);}catch(e){}
@@ -1911,6 +1980,7 @@ function render(){
     document.getElementById("roAda").innerHTML=parts;
     document.getElementById("roAdaNote").textContent='ADA: 1:12, rise \u2264 30"/run'+(p.layout==="switchback"?', turn gap <48"':'')+' \u00b7 see ADA notes'; }
   document.getElementById("paper").innerHTML=buildSVG(p,gPlan);
+  window._fcP=p; window._fcG=gPlan;
   document.getElementById("profileWrap").style.display=p.showProfile?"":"none";
   if(p.showProfile) document.getElementById("profilePaper").innerHTML=(p.layout==="compound"?buildSideView(p,g):buildProfile(p,g));
   if(p.survey&&p.survey.trim()) document.getElementById("surveyPaper").innerHTML=buildDevProfile(p,g);
@@ -2552,7 +2622,7 @@ function copyText(btn){
   function fallback(){ var ta=document.createElement("textarea"); ta.value=txt; ta.setAttribute("readonly",""); ta.style.position="fixed"; ta.style.opacity="0"; document.body.appendChild(ta); ta.select(); try{ done(document.execCommand("copy")); }catch(e){ done(false); } ta.remove(); }
 }
 function saveDesign(){
-  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.11",savedAt:new Date().toISOString(),params:{}};
+  const data={app:"CareConstructionRampProject",fileVersion:1,appVersion:"0.9.12",savedAt:new Date().toISOString(),params:{}};
   ids.forEach(id=>{data.params[id]=getVal(id);});
   const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
   const url=URL.createObjectURL(blob),a=document.createElement("a");
